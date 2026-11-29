@@ -96,9 +96,9 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::ShortcutArrowRight => "Mũi tên phải".into(),
         Text::ShortcutArrowUp => "Mũi tên lên".into(),
         Text::ShortcutArrowDown => "Mũi tên xuống".into(),
-        Text::BrowserFix => "Thanh địa chỉ trình duyệt".into(),
+        Text::BrowserFix => "Thanh địa chỉ và ô bảng tính".into(),
         Text::BrowserFixDescription => {
-            "Xử lý các trình duyệt vẫn bôi đen gợi ý tự động trong lúc bạn gõ.".into()
+            "Xử lý các trình duyệt và bảng tính vẫn bôi đen gợi ý tự động trong lúc bạn gõ.".into()
         }
     }
 }

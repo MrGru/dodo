@@ -133,19 +133,10 @@ impl SuppressedKeyUps {
 
 /// One complete, ordered Windows input batch for a rewritten plan.
 ///
-/// `shift_held` is whether the user is physically holding Shift as the batch is
-/// sent. macOS spells the Chromium `Shift`+`Left` as one arrow event carrying a
-/// Shift *flag*, which leaves the real modifier alone; Windows has no flag, so
-/// the batch presses and releases `VK_SHIFT` itself. Releasing it while the user
-/// is holding Shift — typing a capitalised or all-caps word into Chrome — tells
-/// every application, and `GetAsyncKeyState`, that Shift is up, so every letter
-/// after the first rewritten one arrives lowercase until the key repeats. A held
-/// Shift already extends the selection, so the batch then sends only `Left`.
-pub(crate) fn output_inputs(
-    plan: &OutputPlan,
-    rewrite: &BrowserRewrite,
-    shift_held: bool,
-) -> Vec<WindowsInput> {
+/// It is typed text and Backspace only: no navigation key and no modifier, so
+/// nothing in it depends on what the focused control does with an arrow or on
+/// whether the user is holding Shift.
+pub(crate) fn output_inputs(plan: &OutputPlan, rewrite: &BrowserRewrite) -> Vec<WindowsInput> {
     let inserted = plan
         .insert
         .as_deref()
@@ -158,34 +149,8 @@ pub(crate) fn output_inputs(
             .delete_before
             .saturating_add(inserted)
             .saturating_add(committed)
-            .saturating_mul(2)
-            .saturating_add(usize::from(rewrite.extend_selection) * 4),
+            .saturating_mul(2),
     );
-    if rewrite.extend_selection {
-        let press_shift = !shift_held;
-        if press_shift {
-            inputs.push(WindowsInput::Key {
-                virtual_key: vk::SHIFT as u16,
-                key_up: false,
-            });
-        }
-        inputs.extend([
-            WindowsInput::Key {
-                virtual_key: vk::LEFT as u16,
-                key_up: false,
-            },
-            WindowsInput::Key {
-                virtual_key: vk::LEFT as u16,
-                key_up: true,
-            },
-        ]);
-        if press_shift {
-            inputs.push(WindowsInput::Key {
-                virtual_key: vk::SHIFT as u16,
-                key_up: true,
-            });
-        }
-    }
     if let Some(text) = rewrite.commit_character {
         push_unicode(&mut inputs, text);
     }
@@ -221,7 +186,7 @@ fn push_unicode(inputs: &mut Vec<WindowsInput>, text: &str) {
 
 /// Number of fully paired Windows `INPUT`s in one verbatim plan.
 pub(crate) fn input_event_count(plan: &OutputPlan) -> usize {
-    output_inputs(plan, &BrowserRewrite::verbatim(plan), false).len()
+    output_inputs(plan, &BrowserRewrite::verbatim(plan)).len()
 }
 
 /// Commits a staged plan only when `SendInput` accepted every event.
@@ -247,7 +212,6 @@ pub(crate) fn adopt_after_send(
 pub mod vk {
     pub const BACK: u32 = 0x08;
     pub const SHIFT: u32 = 0x10;
-    pub const LEFT: u32 = 0x25;
     pub const CONTROL: u32 = 0x11;
     pub const MENU: u32 = 0x12;
     pub const CAPITAL: u32 = 0x14;
@@ -532,6 +496,7 @@ mod tests {
     use crate::models::browser_rewrite::BrowserRewrite;
     use crate::models::direct_output::OutputPlan;
     use crate::models::event_tap::DirectComposer;
+    use crate::models::field_model::{Edit, Field, contract_edits};
     use crate::models::live_switch::LiveSwitch;
     use crate::models::settings::{
         LanguageSwitch, SettingsDocument, Shortcut, ShortcutKey, ShortcutModifiers,
@@ -980,57 +945,31 @@ mod tests {
         }
     }
 
-    /// Applies a synthetic batch to the part of a Chromium address bar the
-    /// composer knows. Inline autocomplete's selected suffix is represented by
-    /// `suggestion_selected`: its first deletion dismisses the suggestion
-    /// without touching that known prefix.
-    fn chromium_address_bar_after(
-        mut document: String,
-        suggestion_selected: bool,
-        inputs: &[WindowsInput],
-    ) -> String {
-        let mut suggestion_selected = suggestion_selected;
-        let mut shift = false;
-        let mut selected_tail = false;
-        for input in inputs {
-            match *input {
-                WindowsInput::Key {
-                    virtual_key,
-                    key_up,
-                } if virtual_key == vk::SHIFT as u16 => shift = !key_up,
+    /// A Windows batch reduced to what it does to a focused field. Anything
+    /// that is neither Backspace nor typed text is a navigation key.
+    fn edits_of(inputs: &[WindowsInput]) -> Vec<Edit> {
+        inputs
+            .iter()
+            .filter_map(|input| match *input {
                 WindowsInput::Key {
                     virtual_key,
                     key_up: false,
-                } if virtual_key == vk::LEFT as u16 && shift => {
-                    suggestion_selected = false;
-                    selected_tail = !document.is_empty();
-                }
-                WindowsInput::Key {
-                    virtual_key,
-                    key_up: false,
-                } if virtual_key == vk::BACK as u16 => {
-                    if suggestion_selected {
-                        suggestion_selected = false;
-                    } else {
-                        document = dodo_ime_core::core::truncate_graphemes(&document, 1);
-                        selected_tail = false;
-                    }
-                }
+                } if virtual_key == vk::BACK as u16 => Some(Edit::Backspace),
+                WindowsInput::Key { key_up: false, .. } => Some(Edit::Navigation),
                 WindowsInput::Unicode {
                     unit,
                     key_up: false,
-                } => {
-                    if selected_tail {
-                        document = dodo_ime_core::core::truncate_graphemes(&document, 1);
-                        selected_tail = false;
-                    }
-                    suggestion_selected = false;
-                    document.push(char::from_u32(u32::from(unit)).expect("test uses BMP text"));
-                }
-                WindowsInput::Key { .. } | WindowsInput::Unicode { .. } => {}
-            }
-        }
-        document
+                } => Some(Edit::Text(
+                    char::from_u32(u32::from(unit)).expect("test uses BMP text"),
+                )),
+                WindowsInput::Key { .. } | WindowsInput::Unicode { .. } => None,
+            })
+            .collect()
+    }
+
+    fn batch_edits(application: Option<&str>, plan: &OutputPlan) -> Vec<Edit> {
+        let rewrite = BrowserRewrite::plan(true, application, plan);
+        edits_of(&output_inputs(plan, &rewrite))
     }
 
     #[test]
@@ -1056,106 +995,77 @@ mod tests {
         assert!(plans("gateway").is_empty());
         assert!(plans("follow").is_empty());
 
+        // With Chrome's inline suggestion selected, posted verbatim the restore
+        // leaves the first `ư` behind; with the rewrite it lands as `window`.
         let restore = &window[1].1;
-        let mut before = chromium_address_bar_after(
-            "ưin".into(),
-            true,
-            &output_inputs(restore, &BrowserRewrite::verbatim(restore), false),
-        );
-        before.push_str("ow");
-        assert_eq!(before, "ưwindow");
+        let mut before = Field::new(true, false);
+        before.type_physical('ư');
+        before.type_physical('i');
+        before.type_physical('n');
+        before.apply(&edits_of(&output_inputs(
+            restore,
+            &BrowserRewrite::verbatim(restore),
+        )));
+        assert_eq!(before.text(), "ưwind");
 
-        let rewrite = BrowserRewrite::plan(true, Some("chrome.exe"), restore);
-        let mut after = chromium_address_bar_after(
-            "ưin".into(),
-            true,
-            &output_inputs(restore, &rewrite, false),
-        );
-        after.push_str("ow");
-        assert_eq!(after, "window");
+        let mut after = Field::new(true, false);
+        for typed in ['ư', 'i', 'n'] {
+            after.type_physical(typed);
+        }
+        after.apply(&batch_edits(Some("chrome.exe"), restore));
+        assert_eq!(after.text(), "wind");
     }
 
+    /// The batch is exactly the contract, for the commit sequence and the
+    /// verbatim one: Backspace and typed text only — never a navigation key,
+    /// which a grid cell reads as "commit and move".
     #[test]
-    fn chromium_output_stages_shift_left_before_the_replacement() {
+    fn windows_batches_post_the_contract_and_never_a_navigation_key() {
         let plan = OutputPlan {
-            delete_before: 1,
-            insert: Some("ó".into()),
+            delete_before: 2,
+            insert: Some("ến".into()),
             pass_through: false,
         };
-        let rewrite = BrowserRewrite::plan(true, Some("chrome.exe"), &plan);
-        assert_eq!(
-            output_inputs(&plan, &rewrite, false),
-            vec![
-                WindowsInput::Key {
-                    virtual_key: vk::SHIFT as u16,
-                    key_up: false,
-                },
-                WindowsInput::Key {
-                    virtual_key: vk::LEFT as u16,
-                    key_up: false,
-                },
-                WindowsInput::Key {
-                    virtual_key: vk::LEFT as u16,
-                    key_up: true,
-                },
-                WindowsInput::Key {
-                    virtual_key: vk::SHIFT as u16,
-                    key_up: true,
-                },
-                WindowsInput::Unicode {
-                    unit: 'ó' as u16,
-                    key_up: false,
-                },
-                WindowsInput::Unicode {
-                    unit: 'ó' as u16,
-                    key_up: true,
-                },
-            ]
-        );
+        for application in [
+            Some("chrome.exe"),
+            Some("excel.exe"),
+            Some("firefox.exe"),
+            Some("notepad.exe"),
+            None,
+        ] {
+            let rewrite = BrowserRewrite::plan(true, application, &plan);
+            let edits = edits_of(&output_inputs(&plan, &rewrite));
+            assert_eq!(edits, contract_edits(&plan, &rewrite), "{application:?}");
+            assert!(!edits.contains(&Edit::Navigation), "{application:?}");
+        }
     }
 
-    /// A physically held Shift must survive the Chromium batch: the batch may
-    /// neither press nor release `VK_SHIFT`, or the rest of a capitalised word
-    /// reaches the browser lowercase. macOS never had this, because its arrow
-    /// carries Shift as a flag rather than as a separate key.
+    /// Whole Vietnamese words typed through the real engine and the real Windows
+    /// batch into every field a Windows host meets — Chrome (Google Sheets, the
+    /// omnibox), Excel and LibreOffice cells — come out as in a plain caret.
     #[test]
-    fn a_held_shift_is_never_released_by_the_chromium_batch() {
-        let plan = OutputPlan {
-            delete_before: 1,
-            insert: Some("Ó".into()),
-            pass_through: false,
-        };
-        let rewrite = BrowserRewrite::plan(true, Some("chrome.exe"), &plan);
-        let inputs = output_inputs(&plan, &rewrite, true);
-        assert!(
-            !inputs.iter().any(|input| matches!(
-                input,
-                WindowsInput::Key { virtual_key, .. } if *virtual_key == vk::SHIFT as u16
-            )),
-            "{inputs:?}"
-        );
-        assert_eq!(
-            inputs[..2],
-            [
-                WindowsInput::Key {
-                    virtual_key: vk::LEFT as u16,
-                    key_up: false,
-                },
-                WindowsInput::Key {
-                    virtual_key: vk::LEFT as u16,
-                    key_up: true,
-                },
-            ]
-        );
-        // Otherwise the batch is exactly the one sent without a held Shift.
-        let mut unheld = output_inputs(&plan, &rewrite, false);
-        unheld.retain(|input| {
-            !matches!(
-                input,
-                WindowsInput::Key { virtual_key, .. } if *virtual_key == vk::SHIFT as u16
-            )
-        });
-        assert_eq!(inputs, unheld);
+    fn windows_words_land_whole_in_every_field() {
+        for application in [
+            "chrome.exe",
+            "msedge.exe",
+            "firefox.exe",
+            "excel.exe",
+            "soffice.bin",
+        ] {
+            for (kind, suggesting, grid) in Field::KINDS {
+                for (keys, word) in [
+                    ("toans", "toán"),
+                    ("tieengs", "tiếng"),
+                    ("nguwowif", "người"),
+                    ("window", "window"),
+                ] {
+                    let mut field = Field::new(suggesting, grid);
+                    field.type_keys(keys, |plan| batch_edits(Some(application), plan));
+                    assert_eq!(field.text(), word, "{application} {kind} {keys}");
+                    assert_eq!(field.left_behind(), "", "{application} {kind} {keys}");
+                }
+            }
+        }
     }
 
     /// A modifier types nothing and moves no caret. macOS never even offers one
@@ -1184,26 +1094,21 @@ mod tests {
     }
 
     #[test]
-    fn firefox_output_commits_the_suggestion_before_the_extra_backspace() {
+    fn the_commit_character_is_typed_before_the_extra_backspace() {
         let plan = OutputPlan {
             delete_before: 1,
             insert: Some("ó".into()),
             pass_through: false,
         };
         let rewrite = BrowserRewrite::plan(true, Some("firefox.exe"), &plan);
-        let inputs = output_inputs(&plan, &rewrite, false);
+        let inputs = output_inputs(&plan, &rewrite);
+        let unicode = |character: char, key_up| WindowsInput::Unicode {
+            unit: character as u16,
+            key_up,
+        };
         assert_eq!(
             inputs[..2],
-            [
-                WindowsInput::Unicode {
-                    unit: '\u{200b}' as u16,
-                    key_up: false,
-                },
-                WindowsInput::Unicode {
-                    unit: '\u{200b}' as u16,
-                    key_up: true,
-                },
-            ]
+            [unicode('\u{200b}', false), unicode('\u{200b}', true)]
         );
         assert_eq!(
             inputs
@@ -1215,16 +1120,7 @@ mod tests {
         );
         assert_eq!(
             inputs[inputs.len() - 2..],
-            [
-                WindowsInput::Unicode {
-                    unit: 'ó' as u16,
-                    key_up: false,
-                },
-                WindowsInput::Unicode {
-                    unit: 'ó' as u16,
-                    key_up: true,
-                },
-            ]
+            [unicode('ó', false), unicode('ó', true)]
         );
     }
 
@@ -1317,7 +1213,7 @@ mod tests {
             let plan = composer.process(KeyEvent::character(key));
             document = plain_document_after(
                 document,
-                &output_inputs(&plan, &BrowserRewrite::verbatim(&plan), false),
+                &output_inputs(&plan, &BrowserRewrite::verbatim(&plan)),
             );
             if plan.pass_through {
                 document.push(key);
@@ -1362,7 +1258,7 @@ mod tests {
             let plan = composer.process(event);
             if plan.transforms() {
                 let rewrite = BrowserRewrite::plan(true, Some("notepad.exe"), &plan);
-                document = plain_document_after(document, &output_inputs(&plan, &rewrite, false));
+                document = plain_document_after(document, &output_inputs(&plan, &rewrite));
             }
             if plan.pass_through
                 && let Some(typed) = event.typed()
@@ -1413,7 +1309,7 @@ mod tests {
             let plan = composer.process(event);
             if plan.transforms() {
                 let rewrite = BrowserRewrite::plan(true, Some("notepad.exe"), &plan);
-                document = plain_document_after(document, &output_inputs(&plan, &rewrite, false));
+                document = plain_document_after(document, &output_inputs(&plan, &rewrite));
             }
             if plan.pass_through
                 && let Some(typed) = event.typed()

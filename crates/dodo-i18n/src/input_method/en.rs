@@ -96,9 +96,9 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::ShortcutArrowRight => "Right".into(),
         Text::ShortcutArrowUp => "Up".into(),
         Text::ShortcutArrowDown => "Down".into(),
-        Text::BrowserFix => "Browser address bars".into(),
+        Text::BrowserFix => "Address bars and spreadsheet cells".into(),
         Text::BrowserFixDescription => {
-            "Work around browsers that keep an autocomplete suggestion selected while you type.".into()
+            "Work around browsers and spreadsheets that keep an autocomplete suggestion selected while you type.".into()
         }
     }
 }

@@ -35,14 +35,17 @@ CoreGraphics boundary. Generated events carry a process-unique marker and pass t
 state is touched. Secure input passes through. Focus, target, navigation, mouse, recovery, or
 configuration changes discard retained composition.
 
-## Browser address bars
+## Inline suggestions: address bars and spreadsheet cells
 
-Browser address bars need the adjustment in `models/browser_rewrite.rs`: Chromium extends the
-selection; Safari and Firefox insert then remove a zero-width character. Unknown applications are
-left unchanged. Both hosts use that one table — macOS supplies a bundle identifier and Windows a
-process image name — and both read the one `browser_address_bar_fix` switch, which defaults on.
-macOS carries Shift as a flag on the arrow event; Windows has to press `VK_SHIFT` itself, so it
-must never press or release it while the user is physically holding Shift.
+Browser address bars and spreadsheet cells (Excel AutoComplete, Calc AutoInput) need the
+adjustment in `models/browser_rewrite.rs`: type a zero-width character, then one extra Backspace,
+so a selected suggestion is replaced instead of eating the first Backspace. It is one sequence for
+every listed application, and it uses only typed text and Backspace — never an arrow key, because a
+grid cell typed into directly (Excel "Enter" mode, Google Sheets) reads an arrow as "commit and
+move". Unknown applications are left unchanged. Both hosts use that one table — macOS supplies a
+bundle identifier and Windows a process image name — and both read the one
+`browser_address_bar_fix` switch, which defaults on. `models/field_model.rs` is the test-only field
+both hosts' tests apply their events to.
 
 ## Keyboard Hook
 
@@ -63,7 +66,7 @@ requires a Windows runtime check.
 ## Persistence
 
 `input-method.json` is ordinary Dodo state, owned entirely by this crate. It carries the selected
-language, active languages, switch shortcut, Vietnamese settings, and macOS browser workaround.
+language, active languages, switch shortcut, Vietnamese settings, and the inline-suggestion workaround.
 The schema remains version 8 so existing files load; unknown historical fields are ignored and
 vanish on the next save. Reads and atomic writes live in `services/document.rs` and
 `services/store.rs`.

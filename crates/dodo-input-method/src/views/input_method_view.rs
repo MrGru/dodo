@@ -851,7 +851,7 @@ impl Render for InputMethodView {
             ),
         );
 
-        // Browser address bars: a single full-width row. Both listeners read
+        // Address bars and spreadsheet cells: a single full-width row. Both listeners read
         // it, so it is offered wherever there is a listener.
         root.child(
             Self::card(cx).child(

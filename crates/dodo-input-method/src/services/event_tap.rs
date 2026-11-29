@@ -16,19 +16,21 @@
 //! modifier-only shortcut is observable, and a matched modifier transition is
 //! still returned unchanged so no application is left believing a key is held.
 //!
-//! # Browsers, and the one thing this host asks the outside world
+//! # Inline suggestions, and the one thing this host asks the outside world
 //!
-//! A browser address bar keeps an inline autocomplete selection alive between
-//! keystrokes, so a plain Backspace rewrite lands on the wrong text there.
-//! `models::browser_rewrite` is the whole of that rule — which browser needs
-//! which of the two strategies, the count arithmetic, and every guard — and it
+//! A browser address bar or a spreadsheet cell keeps an inline autocomplete
+//! selection alive between keystrokes, so a plain Backspace rewrite lands on
+//! the wrong text there. `models::browser_rewrite` is the whole of that rule —
+//! which applications need it, the count arithmetic, and every guard — and it
 //! is pure. This file supplies the two platform facts it cannot: the frontmost
 //! application's bundle identifier, cached by an
 //! `NSWorkspaceDidActivateApplicationNotification` observer so that **nothing
 //! asks `NSWorkspace` anything on the keystroke path**, and the extra synthetic
 //! events themselves. All of them are posted through the one queue every other
 //! synthetic event uses, in staging order, so "before the Backspaces" is a
-//! property of the descriptor list rather than of two racing post APIs.
+//! property of the descriptor list rather than of two racing post APIs. Every
+//! event the host posts is a Backspace or typed text: no navigation key, which a
+//! spreadsheet cell typed into directly reads as "commit and move".
 
 use std::cell::{Cell, RefCell};
 use std::ptr::{NonNull, null_mut};
@@ -63,8 +65,6 @@ use crate::models::live_switch::LiveSwitch;
 use crate::models::settings::SettingsDocument;
 
 const DELETE_KEY_CODE: u16 = 0x33;
-/// `kVK_LeftArrow`, the other half of the Chromium-family workaround.
-const LEFT_ARROW_KEY_CODE: u16 = 0x7b;
 const MAX_INPUT_UNICODE_UNITS: usize = 8;
 const MAX_REPLACEMENT_UNICODE_UNITS: usize = 64;
 
@@ -75,10 +75,9 @@ const MAX_REPLACEMENT_UNICODE_UNITS: usize = 64;
 /// asking a client to insert the scalar a second time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SyntheticPayload {
-    /// A plain key press: `key_code` under `flags`.
+    /// A plain key press of `key_code`.
     Key,
-    /// The invisible character that makes a browser commit and dismiss its
-    /// inline suggestion. Its text is
+    /// The invisible character that replaces an inline suggestion. Its text is
     /// `models::browser_rewrite::SELECTION_COMMIT_CHARACTER` and this host never
     /// names it.
     CommitCharacter,
@@ -93,22 +92,11 @@ struct SyntheticEventDescriptor {
     key_code: u16,
     down: bool,
     payload: SyntheticPayload,
-    /// Modifiers this event is posted with. Empty for everything except the
-    /// Chromium-family `Shift`+`Left`.
-    flags: CGEventFlags,
     tag: i64,
 }
 
-/// `Shift`+`Left`, spelled the way macOS spells its own arrow keys.
-///
-/// `NumericPad` is not decoration: CoreGraphics sets it on every real arrow
-/// key, and an arrow event without it is one an application may treat
-/// differently from the one the user could have pressed.
-const SHIFT_LEFT_FLAGS: CGEventFlags =
-    CGEventFlags(CGEventFlags::MaskShift.0 | CGEventFlags::MaskNumericPad.0);
-
 /// Room for the invisible commit character in UTF-16, with slack for a
-/// replacement chosen during real-browser testing.
+/// replacement chosen during real-application testing.
 const MAX_COMMIT_UNICODE_UNITS: usize = 4;
 
 /// Why a requested tap cannot start. No platform detail carries user input.
@@ -705,12 +693,9 @@ fn staged_output(
             SyntheticPayload::CommitCharacter => {
                 tagged_unicode_event(&commit[..commit_length], descriptor.tag)?
             }
-            SyntheticPayload::Key => tagged_key_event(
-                descriptor.key_code,
-                descriptor.down,
-                descriptor.flags,
-                descriptor.tag,
-            )?,
+            SyntheticPayload::Key => {
+                tagged_key_event(descriptor.key_code, descriptor.down, descriptor.tag)?
+            }
         };
         output.push(event);
     }
@@ -719,41 +704,27 @@ fn staged_output(
 
 /// Every event this rewrite posts, in the order it posts them.
 ///
-/// The order *is* the fix. Whatever clears a browser's inline selection —
-/// `Shift`+`Left` or the invisible character — has to reach the application
-/// before the first Backspace, and `rewrite.delete_before` rather than
-/// `plan.delete_before` is the count, because clearing that selection changes
-/// how many characters the Backspaces still have to remove.
+/// The order *is* the fix. The invisible character that clears an inline
+/// selection has to reach the application before the first Backspace, and
+/// `rewrite.delete_before` rather than `plan.delete_before` is the count,
+/// because that character is one more thing for the Backspaces to remove.
 fn synthetic_event_descriptors(
     plan: &OutputPlan,
     rewrite: &BrowserRewrite,
     tag: i64,
 ) -> Option<Vec<SyntheticEventDescriptor>> {
-    let mut output = Vec::with_capacity(rewrite.delete_before.saturating_mul(2) + 6);
-    if rewrite.extend_selection {
-        for down in [true, false] {
-            output.push(SyntheticEventDescriptor {
-                key_code: LEFT_ARROW_KEY_CODE,
-                down,
-                payload: SyntheticPayload::Key,
-                flags: SHIFT_LEFT_FLAGS,
-                tag,
-            });
-        }
-    }
+    let mut output = Vec::with_capacity(rewrite.delete_before.saturating_mul(2) + 4);
     if rewrite.commit_character.is_some() {
         output.push(SyntheticEventDescriptor {
             key_code: 0,
             down: true,
             payload: SyntheticPayload::CommitCharacter,
-            flags: CGEventFlags::empty(),
             tag,
         });
         output.push(SyntheticEventDescriptor {
             key_code: 0,
             down: false,
             payload: SyntheticPayload::Key,
-            flags: CGEventFlags::empty(),
             tag,
         });
     }
@@ -762,14 +733,12 @@ fn synthetic_event_descriptors(
             key_code: DELETE_KEY_CODE,
             down: true,
             payload: SyntheticPayload::Key,
-            flags: CGEventFlags::empty(),
             tag,
         });
         output.push(SyntheticEventDescriptor {
             key_code: DELETE_KEY_CODE,
             down: false,
             payload: SyntheticPayload::Key,
-            flags: CGEventFlags::empty(),
             tag,
         });
     }
@@ -781,30 +750,20 @@ fn synthetic_event_descriptors(
             key_code: 0,
             down: true,
             payload: SyntheticPayload::Replacement,
-            flags: CGEventFlags::empty(),
             tag,
         });
         output.push(SyntheticEventDescriptor {
             key_code: 0,
             down: false,
             payload: SyntheticPayload::Key,
-            flags: CGEventFlags::empty(),
             tag,
         });
     }
     (!output.is_empty()).then_some(output)
 }
 
-fn tagged_key_event(
-    key_code: u16,
-    down: bool,
-    flags: CGEventFlags,
-    tag: i64,
-) -> Option<CFRetained<CGEvent>> {
+fn tagged_key_event(key_code: u16, down: bool, tag: i64) -> Option<CFRetained<CGEvent>> {
     let event = CGEvent::new_keyboard_event(None, key_code, down)?;
-    if flags != CGEventFlags::empty() {
-        CGEvent::set_flags(Some(&event), flags);
-    }
     tag_event(&event, tag);
     Some(event)
 }
@@ -985,13 +944,13 @@ unsafe extern "C" {
 #[cfg(test)]
 mod tests {
     use super::{
-        BrowserRewrite, DELETE_KEY_CODE, DirectComposer, LEFT_ARROW_KEY_CODE,
-        MAX_COMMIT_UNICODE_UNITS, MAX_REPLACEMENT_UNICODE_UNITS, OutputPlan, SHIFT_LEFT_FLAGS,
-        State, SyntheticEventDescriptor, SyntheticPayload, callback, classify_tap_event,
-        event_mask, key_event, modifier_event, single_character, synthetic_event_descriptors,
-        tag_event,
+        BrowserRewrite, DELETE_KEY_CODE, DirectComposer, MAX_COMMIT_UNICODE_UNITS,
+        MAX_REPLACEMENT_UNICODE_UNITS, OutputPlan, State, SyntheticEventDescriptor,
+        SyntheticPayload, callback, classify_tap_event, event_mask, key_event, modifier_event,
+        single_character, synthetic_event_descriptors, tag_event,
     };
     use crate::models::browser_rewrite::SELECTION_COMMIT_CHARACTER;
+    use crate::models::field_model::{Edit, Field, contract_edits};
     use crate::models::settings::{
         LanguageSwitch, SettingsDocument, Shortcut, ShortcutKey, ShortcutModifiers,
     };
@@ -1294,14 +1253,11 @@ mod tests {
         );
     }
 
-    /// A key press with no modifiers, as every descriptor but `Shift`+`Left`
-    /// spells it.
     fn plain(key_code: u16, down: bool, tag: i64) -> SyntheticEventDescriptor {
         SyntheticEventDescriptor {
             key_code,
             down,
             payload: SyntheticPayload::Key,
-            flags: CGEventFlags::empty(),
             tag,
         }
     }
@@ -1319,7 +1275,6 @@ mod tests {
                 key_code: 0,
                 down: true,
                 payload: SyntheticPayload::Replacement,
-                flags: CGEventFlags::empty(),
                 tag,
             },
             plain(0, false, tag),
@@ -1358,65 +1313,94 @@ mod tests {
         );
     }
 
-    /// The Chromium-family sequence, end to end: one `Shift`+`Left` pair,
-    /// carrying both flags macOS puts on a real arrow key, ahead of everything
-    /// else — and no Backspace at all, because the replacement overwrites what
-    /// that selection now covers.
-    #[test]
-    fn extending_the_selection_stages_shift_left_first_and_drops_the_single_backspace() {
-        let tag = 7;
-        let plan = OutputPlan {
-            delete_before: 1,
-            insert: Some("ế".into()),
-            pass_through: false,
-        };
-        let rewrite = BrowserRewrite::plan(true, Some("com.google.Chrome"), &plan);
-        let staged = synthetic_event_descriptors(&plan, &rewrite, tag).unwrap();
-
-        let mut expected = vec![
-            SyntheticEventDescriptor {
-                key_code: LEFT_ARROW_KEY_CODE,
-                down: true,
-                payload: SyntheticPayload::Key,
-                flags: SHIFT_LEFT_FLAGS,
-                tag,
-            },
-            SyntheticEventDescriptor {
-                key_code: LEFT_ARROW_KEY_CODE,
-                down: false,
-                payload: SyntheticPayload::Key,
-                flags: SHIFT_LEFT_FLAGS,
-                tag,
-            },
-        ];
-        expected.extend(replacement_pair(tag));
-        assert_eq!(staged, expected);
-        assert_eq!(LEFT_ARROW_KEY_CODE, 123);
-        assert_eq!(
-            SHIFT_LEFT_FLAGS,
-            CGEventFlags::MaskShift | CGEventFlags::MaskNumericPad
-        );
-
-        // Two or more keeps every Backspace, still behind the selection.
-        let plan = OutputPlan {
-            delete_before: 3,
-            ..plan
-        };
-        let rewrite = BrowserRewrite::plan(true, Some("com.google.Chrome"), &plan);
-        let staged = synthetic_event_descriptors(&plan, &rewrite, tag).unwrap();
-        assert_eq!(staged[..2], expected[..2]);
-        assert_eq!(
-            staged
-                .iter()
-                .filter(|event| event.key_code == DELETE_KEY_CODE)
-                .count(),
-            6
-        );
+    /// A descriptor list reduced to what it does to a focused field. Anything
+    /// that is neither Backspace nor typed text is a navigation key.
+    fn edits_of(
+        descriptors: &[SyntheticEventDescriptor],
+        plan: &OutputPlan,
+        rewrite: &BrowserRewrite,
+    ) -> Vec<Edit> {
+        let text = |text: &str| text.chars().map(Edit::Text).collect::<Vec<_>>();
+        descriptors
+            .iter()
+            .filter(|descriptor| descriptor.down)
+            .flat_map(|descriptor| match descriptor.payload {
+                SyntheticPayload::Key if descriptor.key_code == DELETE_KEY_CODE => {
+                    vec![Edit::Backspace]
+                }
+                SyntheticPayload::Key => vec![Edit::Navigation],
+                SyntheticPayload::CommitCharacter => text(rewrite.commit_character.unwrap()),
+                SyntheticPayload::Replacement => text(plan.insert.as_deref().unwrap()),
+            })
+            .collect()
     }
 
-    /// The WebKit/Gecko sequence: the invisible character is typed before the
-    /// Backspaces, and there is exactly one more Backspace than the engine
-    /// asked for — the one that takes it away again.
+    /// The macOS descriptors are exactly the contract, in every application
+    /// and at every count, and none of them is a navigation key — the arrow
+    /// the Chromium sequence used to post would commit a spreadsheet cell
+    /// typed into directly.
+    #[test]
+    fn the_descriptors_post_the_contract_and_never_a_navigation_key() {
+        for bundle_id in [
+            Some("com.google.Chrome"),
+            Some("com.apple.Safari"),
+            Some("org.mozilla.firefox"),
+            Some("com.microsoft.Excel"),
+            Some("org.libreoffice.script"),
+            Some("com.apple.TextEdit"),
+            None,
+        ] {
+            for delete_before in [1, 2, 5] {
+                let plan = OutputPlan {
+                    delete_before,
+                    insert: Some("ến".into()),
+                    pass_through: false,
+                };
+                let rewrite = BrowserRewrite::plan(true, bundle_id, &plan);
+                let staged = synthetic_event_descriptors(&plan, &rewrite, 1).unwrap();
+                let edits = edits_of(&staged, &plan, &rewrite);
+                assert_eq!(edits, contract_edits(&plan, &rewrite), "{bundle_id:?}");
+                assert!(!edits.contains(&Edit::Navigation), "{bundle_id:?}");
+            }
+        }
+    }
+
+    /// Whole Vietnamese words typed through the real engine and the real
+    /// descriptors into every field a macOS host meets — Chrome and Safari
+    /// (Google Sheets, the omnibox), Excel and LibreOffice cells — come out as
+    /// they do in a plain caret.
+    #[test]
+    fn macos_words_land_whole_in_every_field() {
+        for bundle_id in [
+            "com.google.Chrome",
+            "com.apple.Safari",
+            "org.mozilla.firefox",
+            "com.microsoft.Excel",
+            "org.libreoffice.script",
+        ] {
+            for (kind, suggesting, grid) in Field::KINDS {
+                for (keys, word) in [
+                    ("toans", "toán"),
+                    ("tieengs", "tiếng"),
+                    ("nguwowif", "người"),
+                    ("window", "window"),
+                ] {
+                    let mut field = Field::new(suggesting, grid);
+                    field.type_keys(keys, |plan| {
+                        let rewrite = BrowserRewrite::plan(true, Some(bundle_id), plan);
+                        let staged = synthetic_event_descriptors(plan, &rewrite, 1).unwrap();
+                        edits_of(&staged, plan, &rewrite)
+                    });
+                    assert_eq!(field.text(), word, "{bundle_id} {kind} {keys}");
+                    assert_eq!(field.left_behind(), "", "{bundle_id} {kind} {keys}");
+                }
+            }
+        }
+    }
+
+    /// The invisible character is typed before the Backspaces, and there is
+    /// exactly one more Backspace than the engine asked for — the one that
+    /// takes it away again.
     #[test]
     fn committing_the_suggestion_types_the_invisible_character_before_one_extra_backspace() {
         let tag = 9;
@@ -1433,7 +1417,6 @@ mod tests {
                 key_code: 0,
                 down: true,
                 payload: SyntheticPayload::CommitCharacter,
-                flags: CGEventFlags::empty(),
                 tag,
             },
             plain(0, false, tag),
@@ -1489,7 +1472,7 @@ mod tests {
             pass_through: false,
         };
         state.frontmost.adopt(Some("com.google.Chrome".to_owned()));
-        assert_eq!(state.browser_rewrite(&plan).delete_before, 0);
+        assert_eq!(state.browser_rewrite(&plan).delete_before, 2);
 
         state.reconfigure(SettingsDocument {
             browser_address_bar_fix: false,
@@ -1501,7 +1484,7 @@ mod tests {
         );
 
         state.reconfigure(SettingsDocument::default());
-        assert!(state.browser_rewrite(&plan).extend_selection);
+        assert_eq!(state.browser_rewrite(&plan).delete_before, 2);
 
         // A different application, no restart, no notification of our own.
         state.frontmost.adopt(Some("com.apple.Safari".to_owned()));

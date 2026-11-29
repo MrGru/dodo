@@ -472,15 +472,17 @@ pub struct SettingsDocument {
     pub language_switch: LanguageSwitch,
     #[serde(default)]
     pub vietnamese: VietnameseSettings,
-    /// Whether a direct-output host may work around a browser that keeps an
-    /// inline autocomplete selection alive between keystrokes.
+    /// Whether a direct-output host may work around an application that keeps
+    /// an inline autocomplete selection alive between keystrokes — a browser
+    /// address bar or a spreadsheet cell.
     ///
-    /// Only dodo's macOS Event Tap reads this. It lives in this file rather than in
-    /// dodo's own session state because it is a setting *of the input method*,
-    /// written and re-read through the one path that already reconfigures a
-    /// live listener without a restart.
+    /// Both the macOS Event Tap and the Windows Keyboard Hook read this. It
+    /// lives in this file rather than in dodo's own session state because it is
+    /// a setting *of the input method*, written and re-read through the one path
+    /// that already reconfigures a live listener without a restart. The key keeps
+    /// its original name so existing files load.
     ///
-    /// Default on: the browsers it fixes are the common case, and the
+    /// Default on: the applications it fixes are the common case, and the
     /// arithmetic is a no-op in every application it does not recognise.
     #[serde(default = "enabled")]
     pub browser_address_bar_fix: bool,

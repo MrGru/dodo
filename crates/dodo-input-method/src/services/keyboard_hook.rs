@@ -30,13 +30,15 @@
 //! A window with no focused control is still a window the user may switch
 //! language in, and the switch is answered before any focus check.
 //!
-//! # Browser address bars
+//! # Inline suggestions: browser address bars and spreadsheet cells
 //!
 //! `models::browser_rewrite` is shared with the macOS host and remains the one
-//! browser/strategy table. Windows supplies the foreground process image name;
-//! the resulting selection, Backspace, and Unicode events are one `SendInput`
-//! array, so Windows preserves their order and the injected-event guard passes
-//! the whole batch without re-entering composition.
+//! application table and strategy. Windows supplies the foreground process image
+//! name; the resulting Unicode and Backspace events are one `SendInput` array,
+//! so Windows preserves their order and the injected-event guard passes the
+//! whole batch without re-entering composition. The batch holds no navigation
+//! key and no modifier, so it is safe in a grid cell typed into directly and
+//! while the user holds Shift.
 
 use std::collections::HashSet;
 use std::ptr::null_mut;
@@ -51,8 +53,8 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, GetKeyboardLayout, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
-    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MapVirtualKeyW,
-    SendInput, ToUnicodeEx, VK_CAPITAL,
+    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, ToUnicodeEx,
+    VK_CAPITAL,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, GetWindowThreadProcessId, HC_ACTION, HHOOK,
@@ -345,7 +347,7 @@ unsafe extern "system" fn callback(code: i32, wparam: WPARAM, lparam: LPARAM) ->
     }
     let application_id = window.and_then(|(_, _, process)| process_image_name(process));
     let rewrite = BrowserRewrite::plan(state.browser_fix, application_id.as_deref(), &plan);
-    let (sent, requested) = send_output(&plan, &rewrite, key.modifiers.shift);
+    let (sent, requested) = send_output(&plan, &rewrite);
     if !adopt_after_send(&mut state.composer, next, sent, requested) {
         state.suppressed_key_ups.allow(event.vkCode);
         return unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) };
@@ -505,8 +507,8 @@ fn one_character(units: &[u16]) -> Option<char> {
     (characters.next().is_none() && !character.is_control()).then_some(character)
 }
 
-fn send_output(plan: &OutputPlan, rewrite: &BrowserRewrite, shift_held: bool) -> (usize, usize) {
-    let events: Vec<_> = output_inputs(plan, rewrite, shift_held)
+fn send_output(plan: &OutputPlan, rewrite: &BrowserRewrite) -> (usize, usize) {
+    let events: Vec<_> = output_inputs(plan, rewrite)
         .into_iter()
         .map(|event| match event {
             WindowsInput::Key {
@@ -515,12 +517,7 @@ fn send_output(plan: &OutputPlan, rewrite: &BrowserRewrite, shift_held: bool) ->
             } => key_input(
                 virtual_key,
                 scan_code(virtual_key),
-                (if key_up { KEYEVENTF_KEYUP } else { 0 })
-                    | if virtual_key == vk::LEFT as u16 {
-                        KEYEVENTF_EXTENDEDKEY
-                    } else {
-                        0
-                    },
+                if key_up { KEYEVENTF_KEYUP } else { 0 },
             ),
             WindowsInput::Unicode { unit, key_up } => key_input(
                 0,
