@@ -50,11 +50,9 @@ if ([string]::IsNullOrEmpty($Version)) {
 }
 if ([string]::IsNullOrEmpty($Version)) { throw "could not read version from Cargo.toml" }
 
-switch -Wildcard ($Target) {
-    "aarch64-*" { $arch = "arm64" }
-    "x86_64-*"  { $arch = "x64" }
-    default     { throw "unsupported architecture for packaging: $Target" }
-}
+# Windows ships 64-bit x86 only; there is no 32-bit or arm64 build to package.
+if ($Target -notlike "x86_64-*") { throw "unsupported architecture for packaging: $Target" }
+$arch = "x64"
 if ($Target -notlike "*-pc-windows-*") { throw "package.ps1 only packages Windows targets: $Target" }
 
 # cargo puts a --target build under target\<triple>\<profile>\ and a host build

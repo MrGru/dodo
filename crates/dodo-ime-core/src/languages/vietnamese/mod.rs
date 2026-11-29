@@ -176,7 +176,9 @@ impl InputScheme {
 /// [`OutputMode::Composition`] is what a real input method does: the text is
 /// *marked*, the application knows it is provisional, and nothing lands in the
 /// document until the syllable is finished. A listener with a marked-text
-/// channel can use it.
+/// channel can use it. dodo has no such listener — the macOS Event Tap and the
+/// Windows Keyboard Hook both force [`OutputMode::Direct`] — so this mode is
+/// exercised only by the engine's own tests and `examples/telex.rs`.
 ///
 /// [`OutputMode::Direct`] types for real and rewrites what it typed as the
 /// syllable evolves. It is worse in every way that matters — the application

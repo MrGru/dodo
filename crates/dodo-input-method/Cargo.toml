@@ -23,8 +23,7 @@ dodo-paths = { path = "../dodo-paths" }
 # Only `views/` and the `Global` in `lib.rs` may name these. The eighteen files
 # under `models/` and the pure half of `services/` are gpui-free on purpose:
 # the Event Tap policy, the Windows key-state rebuild, the browser-rewrite
-# table, the live-switch rule and the installer plans are all tested with no
-# `App` and no frame.
+# table and the live-switch rule are all tested with no `App` and no frame.
 # Keep the native listener and UI state in the GPUI Kit 0.6 type universe.
 gpui-kit = { package = "gpui-kit", version = "0.6", default-features = false, features = ["component"] }
 # The `Send + Sync` sender half that carries a language switch performed inside

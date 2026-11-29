@@ -9,13 +9,10 @@ use crate::models::settings::{SETTINGS_FILE, SettingsDocument};
 use crate::paths::data_dir;
 use crate::services::document::SettingsError;
 
-/// Turns an IPC failure into something the Input method tool can show.
+/// Turns a settings-file failure into something the Input method tool can show.
 ///
 /// The three cases are `environments.json`'s three, because it is the same
-/// version rule — but the *message* is different in one way that matters: here a
-/// refused file usually means dodo and the installed bundle are different
-/// versions, and telling the user to reinstall the input method is actionable
-/// where "update dodo" would not be.
+/// version rule.
 pub fn message_for(error: &SettingsError) -> Str {
     match error {
         SettingsError::Io { detail } => input_method::Text::StoreError(detail.clone()).into(),

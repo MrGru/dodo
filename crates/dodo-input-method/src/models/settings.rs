@@ -461,7 +461,7 @@ pub struct SettingsDocument {
     /// The keyboard input language selected from dodo's menu bar.
     ///
     /// The custom serde adapter keeps `dodo-ime-core` free of serde while
-    /// preserving `LanguageId` as the one identity on both sides of IPC.
+    /// preserving `LanguageId` as the one identity in the file and the engine.
     #[serde(default, with = "language")]
     pub language: LanguageId,
     /// The language choices shown in the tray and cycled by the shortcut.
