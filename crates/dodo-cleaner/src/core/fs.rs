@@ -42,6 +42,7 @@ struct TraversalCtx<'a> {
     category: CleanerCategory,
     progress: &'a dyn ProgressSink,
     cancellation: &'a CancellationToken,
+    excluded: &'a [PathBuf],
 }
 
 struct ReadDirFrame {
@@ -55,6 +56,19 @@ pub fn scan_root(
     category: CleanerCategory,
     progress: &dyn ProgressSink,
     cancellation: &CancellationToken,
+) -> Result<RootScanResult, ScanError> {
+    scan_root_excluding(root, category, progress, cancellation, &[])
+}
+
+/// [`scan_root`] that does not descend into the exact `excluded` paths, so a
+/// parent summary does not re-count a subtree another root already owns. Only
+/// the whole-root traversal honours it.
+pub(crate) fn scan_root_excluding(
+    root: &ScanRoot,
+    category: CleanerCategory,
+    progress: &dyn ProgressSink,
+    cancellation: &CancellationToken,
+    excluded: &[PathBuf],
 ) -> Result<RootScanResult, ScanError> {
     let metadata =
         fs::symlink_metadata(&root.path).map_err(|err| map_root_error(root.path.clone(), err))?;
@@ -72,6 +86,7 @@ pub fn scan_root(
         category,
         progress,
         cancellation,
+        excluded,
     };
     let mut warnings = Vec::new();
     let mut scanned_entries = 0;
@@ -147,6 +162,7 @@ fn scan_matching_files_with_frame_observer(
         category,
         progress,
         cancellation,
+        excluded: &[],
     };
     let mut warnings = Vec::new();
     let mut scanned_entries = 0;
@@ -562,7 +578,9 @@ fn measure_path(
                     }
                 };
                 let child_path = child.path();
-                if should_skip_name(child_path.as_path(), root.include_hidden) {
+                if should_skip_name(child_path.as_path(), root.include_hidden)
+                    || ctx.excluded.contains(&child_path)
+                {
                     continue;
                 }
                 queue.push_back((child_path.clone(), depth + 1));

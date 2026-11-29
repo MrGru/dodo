@@ -8,7 +8,10 @@
 //!
 //! Models, chats and settings are never cleanup roots. Cleanable directories
 //! produce immediate-child items; exact log files produce one exact item; and
-//! user-data directories remain one scan-only summary. Running or unknown app
+//! user-data directories remain one scan-only summary. A summary never
+//! re-measures a subtree that the same app reports as its own Models root (LM
+//! Studio's `Application Support/LM Studio/models`): Models keeps those bytes,
+//! so they are counted once. Running or unknown app
 //! activity suppresses default selection, while the existing deletion boundary
 //! still validates every manual cleanup immediately before Trash.
 
@@ -25,7 +28,7 @@ use crate::core::ai_app_provider::{
 use crate::core::cancellation::CancellationToken;
 use crate::core::category::CleanerCategory;
 use crate::core::errors::ScanError;
-use crate::core::fs::{AggregatedEntry, scan_root};
+use crate::core::fs::{AggregatedEntry, scan_root_excluding};
 use crate::core::item::{AiAppMetadata, CleanableItem, CleanableItemId, ItemMetadata, ItemWarning};
 use crate::core::permissions::MacPermission;
 use crate::core::progress::{ProgressSink, ScanPhase, ScanProgress};
@@ -142,7 +145,14 @@ impl CleanerScanner for AiAppsScanner {
                     permission: None,
                     risk: location.role.risk(),
                 };
-                match scan_root(&scan_spec, CleanerCategory::AiApps, progress, cancellation) {
+                let excluded = nested_model_roots(app, location);
+                match scan_root_excluding(
+                    &scan_spec,
+                    CleanerCategory::AiApps,
+                    progress,
+                    cancellation,
+                    &excluded,
+                ) {
                     Ok(result) => {
                         saw_any_location = true;
                         scanned_entries += result.scanned_entries;
@@ -187,6 +197,21 @@ impl CleanerScanner for AiAppsScanner {
             },
         })
     }
+}
+
+/// The app's Models roots that sit strictly inside a non-Models summary
+/// location. Only whole-root summaries need it; contents roots enumerate
+/// children and are never a parent of a model store.
+fn nested_model_roots(app: &AiAppDefinition, location: &AiAppLocation) -> Vec<PathBuf> {
+    if location.role == AiAppRole::Models || location.target != AiAppTarget::DirectorySummary {
+        return Vec::new();
+    }
+    app.locations
+        .iter()
+        .filter(|other| other.role == AiAppRole::Models)
+        .filter(|other| other.path != location.path && other.path.starts_with(&location.path))
+        .map(|other| other.path.clone())
+        .collect()
 }
 
 fn aggregate_mode_for(target: AiAppTarget) -> AggregateMode {
@@ -590,6 +615,82 @@ mod tests {
         assert!(inactive.items[0].warnings.is_empty());
 
         fs::remove_dir_all(temp).expect("removes temp tree");
+    }
+
+    #[test]
+    fn a_support_summary_does_not_recount_the_models_root_nested_inside_it() {
+        let temp =
+            std::env::temp_dir().join(format!("dodo-cleaner-ai-nested-{}", std::process::id()));
+        let support = temp.join("Application Support/LM Studio");
+        let models = support.join("models");
+        fs::create_dir_all(models.join("publisher/model")).expect("creates models");
+        fs::create_dir_all(support.join("logs")).expect("creates logs");
+        fs::write(models.join("publisher/model/weights.gguf"), [0_u8; 1000]).expect("writes model");
+        fs::write(support.join("settings.json"), [0_u8; 10]).expect("writes settings");
+
+        let result = scan(
+            app(vec![
+                location(
+                    AiAppRole::Models,
+                    models.clone(),
+                    AiAppTarget::DirectorySummary,
+                ),
+                location(
+                    AiAppRole::ApplicationSupport,
+                    support.clone(),
+                    AiAppTarget::DirectorySummary,
+                ),
+            ]),
+            activity_not_running,
+        );
+        let size_of = |path: &PathBuf| {
+            result
+                .items
+                .iter()
+                .find(|item| &item.path == path)
+                .expect("item")
+                .logical_size
+        };
+        assert_eq!(size_of(&models), 1000);
+        assert_eq!(size_of(&support), 10);
+        assert_eq!(result.estimated_reclaimable_bytes, 1010);
+
+        let support_item = result
+            .items
+            .iter()
+            .find(|item| item.path == support)
+            .expect("support");
+        assert!(
+            !support_item
+                .capabilities
+                .contains(&ItemCapability::MoveToTrash)
+        );
+        assert!(
+            !super::cleanup_allowed_roots(&AiAppEnvironment::fixture(HostOs::MacOs, &temp))
+                .iter()
+                .any(|root| models.starts_with(root) || root.starts_with(&models))
+        );
+
+        fs::remove_dir_all(temp).expect("removes temp tree");
+    }
+
+    #[test]
+    fn the_real_lm_studio_macos_table_counts_nested_model_bytes_once() {
+        let home = std::env::temp_dir().join(format!("dodo-cleaner-ai-lms-{}", std::process::id()));
+        let support = home.join("Library/Application Support/LM Studio");
+        fs::create_dir_all(support.join("models/a")).expect("creates models");
+        fs::write(support.join("models/a/w.gguf"), [0_u8; 500]).expect("writes model");
+        fs::write(support.join("config.json"), [0_u8; 7]).expect("writes config");
+
+        let environment = AiAppEnvironment::fixture(HostOs::MacOs, &home);
+        let lm_studio = default_ai_apps(&environment)
+            .into_iter()
+            .find(|app| app.id == "lm-studio")
+            .expect("LM Studio");
+        let result = scan(lm_studio, activity_not_running);
+        assert_eq!(result.estimated_reclaimable_bytes, 507);
+
+        fs::remove_dir_all(home).expect("removes temp tree");
     }
 
     #[test]

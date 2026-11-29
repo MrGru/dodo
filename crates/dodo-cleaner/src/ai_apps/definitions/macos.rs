@@ -2,9 +2,9 @@
 //!
 //! Ollama's roots and LM Studio's support/log/cache roots are existing verified
 //! definitions. LM Studio's two candidate model roots remain explicitly
-//! inferred. Their overlap with the Application Support summary is an open
-//! captain product decision recorded in the wide-scan backlog; this move does
-//! not change that attribution.
+//! inferred. `Application Support/LM Studio/models` sits inside the
+//! Application Support summary; the scanner leaves it out of that summary so
+//! Models owns those bytes (see `ai_apps::nested_model_roots`).
 
 use std::path::PathBuf;
 
