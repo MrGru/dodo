@@ -99,6 +99,11 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           targets: ${{ matrix.target }}
+          # `llvm-tools` carries the `libLLVM.dylib` that rustc's own
+          # `rust-objcopy` loads to strip a macOS binary since Rust 1.100 (the
+          # floor GPUI 0.3 sets). Without it the strip step aborts, cargo only
+          # warns, and the release ships unstripped.
+          components: llvm-tools
           # The cache namespace ci.yml's release matrix used to own. Kept, so
           # the first scheduled run can still hit warm entries, and separate
           # from `check-*` and from `release-*`.
