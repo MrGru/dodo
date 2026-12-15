@@ -233,8 +233,6 @@ anyhow = "1.0"
 rust-embed = { version = "8.12.0", features = ["include-exclude"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-# Reads macOS app-bundle Info.plist files and Mail metadata conservatively.
-plist = "1"
 # Quick navigation's Base64 detector. The Encoder/Decoder and API Explorer
 # crates declare the same line; all three resolve to one package.
 base64 = "0.22.1"
@@ -306,15 +304,6 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
 ] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSData"] }
 
-# Cleaner's Universal Binaries scanner (Phase 14, analysis-only): reads a
-# Mach-O executable's fat-header architecture list without executing it or
-# shelling out to `lipo`/`file`. `read` is the only capability this needs
-# (no `write`, since this phase never mutates a binary); `macho` narrows the
-# format support to what Cleaner actually inspects.
-object = { version = "0.39", default-features = false, features = [
-    "read",
-    "macho",
-] }
 # The macOS menu bar item and Windows notification-area icon. Only `src/tray`
 # may name this crate; its native event loop integration is what lets one tray
 # implementation serve both platforms without a helper process.
@@ -335,17 +324,6 @@ tray-icon = { version = "0.24", default-features = false }
 # the graph and compiles nothing extra.
 [target.'cfg(target_os = "linux")'.dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
-
-# Cleaner's move-to-trash for Windows and Linux (`cleaner::windows::platform`,
-# `cleaner::linux::platform`). macOS keeps its existing direct
-# `NSFileManager` call in `cleaner::macos::platform::trash` rather than being
-# switched to this too — it already shipped and is already tested, and
-# `trash` would buy it nothing it does not already have. On Windows this
-# drives `IFileOperation`; on Linux it implements the freedesktop.org Trash
-# spec (`$XDG_DATA_HOME/Trash`) itself, in pure Rust — no `pkg-config`, no
-# GTK/D-Bus dependency, so it costs the Linux build nothing beyond the crate.
-[target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
-trash = "5.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
