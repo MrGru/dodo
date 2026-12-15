@@ -1712,12 +1712,10 @@ mod tests {
                 0
             }
             fn path(&mut self, path: &PathPrimitive) -> u32 {
-                let Some(built) =
-                    build_path(&path.outline, path.paint, path.quality.flattening_tolerance)
-                else {
+                let Some(built) = build_path(&path.outline, path.paint, 2.0) else {
                     return 0;
                 };
-                let vertices = built.vertices.len();
+                let vertices = built.units() as usize;
                 if reserve_vertices(&mut self.remaining, vertices) {
                     vertices as u32
                 } else {

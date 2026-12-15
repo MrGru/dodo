@@ -129,8 +129,8 @@ use gpui_kit::component::{
 use gpui_kit::{
     App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Focusable, Hitbox, HitboxBehavior,
     Hsla, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Path, PathPromptOptions, PinchEvent, Pixels,
-    Point, Render, ScrollHandle, ScrollWheelEvent, SharedString, Styled, Window, canvas, div,
+    MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions, PinchEvent, Pixels, Point,
+    Render, ScrollEvent, ScrollHandle, SharedString, Styled, Window, canvas, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_kit::{AppContext as _, Div};
@@ -156,7 +156,7 @@ use crate::{
         cache::{CacheStats, GeometryCache},
         edges,
         lod::LodPlan,
-        painter::{self, FontSet, PictureElement, TextCache, from_hsla, to_hsla},
+        painter::{self, BuiltPath, FontSet, PictureElement, TextCache, from_hsla, to_hsla},
         plan::{PathPrimitive, QuadPrimitive, TextPrimitive},
         registry::NodeRendererRegistry,
         scene,
@@ -269,7 +269,7 @@ pub const BINDING_SCOPE: &str = "FlowCanvas && !FlowTyping";
 /// stack and gives the deepest match the keystroke;
 /// [`TYPING_CONTEXT`] sits on the wrapper and `gpui-component`'s own `Input`
 /// context sits one node below it, on the focused widget — which binds
-/// `secondary-enter` itself, to insert a line break. A predicate naming the
+/// `Cmd`/`Ctrl`+`Enter` itself, to insert a line break. A predicate naming the
 /// wrapper alone therefore always loses to the widget.
 ///
 /// Naming both makes the two match at the same depth, and GPUI breaks that tie
@@ -402,7 +402,7 @@ pub struct FlowView {
     /// rather than locals for the same reason the plan is: a pan refills them
     /// and must not reallocate them.
     snapshot: RenderSnapshot,
-    geometry_cache: GeometryCache<Path<Pixels>>,
+    geometry_cache: GeometryCache<BuiltPath>,
     text_cache: TextCache,
     /// **§10's decoded pictures**, byte-bounded and keyed by handle — one entry
     /// per distinct picture, never per element. See [`views::images`](crate::views::images).
@@ -2630,7 +2630,7 @@ impl FlowView {
 
         {
             let (hitbox, view) = (hitbox.clone(), view.clone());
-            window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
                     return;
                 }
@@ -3694,12 +3694,12 @@ mod tests {
     /// A canvas on a test window, with no disk store behind it.
     fn mount(cx: &mut TestAppContext) -> (Entity<FlowView>, VisualTestContext) {
         cx.update(gpui_kit::component::init);
-        let window = cx.update(|cx| {
+        let opening = cx.update(|cx| {
             cx.open_window(Default::default(), |window, cx| {
                 cx.new(|cx| FlowView::new_unpersisted(window, cx))
             })
-            .unwrap()
         });
+        let window = cx.foreground_executor().block_test(opening).unwrap();
         let mut cx = VisualTestContext::from_window(window.into(), cx);
         let view: Entity<FlowView> = window.root(&mut cx).unwrap();
         cx.run_until_parked();
@@ -4078,7 +4078,7 @@ mod tests {
     /// block satisfies the first assertion and the bug satisfied the second.
     #[gpui_kit::test]
     fn enter_leaves_the_caret_open_and_escape_still_closes_it(cx: &mut TestAppContext) {
-        fn press(key: &str) -> KeyDownEvent {
+        fn press(key: &'static str) -> KeyDownEvent {
             KeyDownEvent {
                 keystroke: gpui_kit::Keystroke::parse(key).expect("a real keystroke"),
                 is_held: false,

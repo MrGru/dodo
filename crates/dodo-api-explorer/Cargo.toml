@@ -31,7 +31,7 @@ dodo-paths = { path = "../dodo-paths" }
 # purpose: the send pipeline's ordering, the QuickJS sandbox, the consent gate,
 # the curl parser and the four code generators are all tested with no `App` and
 # no frame.
-gpui-kit = { package = "gpui-kit", version = "0.6", default-features = false, features = ["component"] }
+gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
 # The HTTP client the whole tool exists to drive. `default-features = false`
 # drops `default-tls`, `charset` and `system-proxy`; `rustls` then selects
 # rustls with the platform certificate verifier, so no OpenSSL is required to
@@ -76,7 +76,7 @@ serde_json = "1.0"
 [dev-dependencies]
 # Test support exercises tab lifetimes; the example uses the four syntax
 # grammars matching the full app. These features stay out of the shipped graph.
-gpui-kit = { package = "gpui-kit", version = "0.6", default-features = false, features = [
+gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = [
     "test-support",
     "tree-sitter",
     "tree-sitter-html",

@@ -589,8 +589,11 @@ mod tests {
             &viewport(1.0),
         );
 
+        // Under GPUI 0.3 a dash is a subpath of curves rather than of
+        // triangles, so the estimate's ratio is about three rather than the
+        // tessellator's sixty-three; the measured upload is larger still.
         assert!(
-            dashed.estimated_path_vertices() > solid.estimated_path_vertices() * 5,
+            dashed.estimated_path_vertices() > solid.estimated_path_vertices() * 3,
             "solid {} vs dashed {}",
             solid.estimated_path_vertices(),
             dashed.estimated_path_vertices()

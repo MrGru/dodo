@@ -30,7 +30,7 @@ dodo-paths = { path = "../dodo-paths" }
 # The other 27 — `models`, `services` and `state` — are gpui-free on purpose:
 # the row formatting, the CPU-percent maths, the inspect reduction and the
 # stores are all tested with no `App` and no frame.
-gpui-kit = { package = "gpui-kit", version = "0.6", default-features = false, features = ["component"] }
+gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
 # The Docker Engine API client. Default features already carry `hyperlocal`
 # (the local unix-socket connector) and pointedly do NOT enable `ssl`/`rustls` —
 # the local socket needs no TLS, so this keeps dodo's rustls-only, OpenSSL-free

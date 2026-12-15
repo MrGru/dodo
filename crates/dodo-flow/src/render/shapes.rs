@@ -194,49 +194,55 @@ impl Outline {
         points
     }
 
-    /// **The pre-tessellation vertex estimate the budget is spent against.**
+    /// **The pre-paint upload estimate the budget is spent against**, in the
+    /// 104-byte units [`crate::budgets`] counts.
     ///
-    /// `Path<Pixels>` stores three vertices per triangle —
-    /// `PathBuilder::build_path` pushes `v0, v1, v2` for every index triple, so
-    /// `path.vertices.len()` is exactly `indices.len()`. That fixes the model:
+    /// GPUI 0.3 does not tessellate. Per path it uploads one paint record, the
+    /// tiles its curves were binned into, and each tile's list of the curves
+    /// crossing it — `render::painter::upload_units` counts exactly that after
+    /// the fact. The model has a term for each:
     ///
-    /// - a **fill** of an outline flattening to `n` points is a triangulation of
-    ///   an `n`-gon, at most `n - 2` triangles, so `3(n - 2)` vertices;
-    /// - a **stroke** emits a quad per segment plus join and cap geometry —
-    ///   two triangles per segment before joins, so roughly `6n`.
+    /// - [`PATH_BASE_UNITS`] for the paint record and the handful of tiles even
+    ///   a compact shape is binned into;
+    /// - one unit per flattened point, standing in for the curves: GPUI turns a
+    ///   cubic into a few quadratics, never more than the line segments the
+    ///   same cubic flattens to at the canvas's tolerances;
+    /// - one unit per [`DEVICE_PIXELS_PER_UNIT`] of length at
+    ///   [`MAX_SCALE_FACTOR`], because a curve is listed again in every tile it
+    ///   crosses and a long diagonal edge crosses many.
     ///
-    /// Both are multiplied by [`SAFETY_MARGIN`], because this number is spent
-    /// on a ceiling whose failure mode is a black window: over-estimating costs
-    /// a shape that could have been drawn, under-estimating costs the frame.
-    /// `render::painter`'s tests check the bound against real tessellations of
-    /// every shape here.
+    /// A stroke is outlined on both sides, so it is charged twice the fill. A
+    /// dashed stroke is one subpath per dash, each with its own caps, so it is
+    /// charged per dash — the dash count dominates, and the solid estimate is
+    /// the floor for a pattern so coarse the whole path is one dash.
+    ///
+    /// The flattened-point term keeps the tolerance ladder meaningful to the
+    /// planner — a looser rung still estimates less — even though GPUI itself
+    /// no longer takes a tolerance. `render::painter`'s tests check the bound
+    /// against GPUI's measured upload of every shape here, at 1× and 2×.
     pub fn estimated_vertices(&self, paint: PathPaint, quality: RenderQuality) -> u32 {
         let points = self.flattened_points(quality.flattening_tolerance);
         if points < 2 {
             return 0;
         }
 
-        let triangles = match paint {
-            PathPaint::Fill(_) => points.saturating_sub(2),
-            PathPaint::Stroke { .. } => points.saturating_mul(2),
-            // **A dash is a subpath.** Lyon strokes each one separately, with
-            // its own caps, so the count follows the number of dashes rather
-            // than the number of flattened points — which is why a dashed line
-            // measured 63× a solid one across the same distance. The dash count
-            // is what dominates; the solid estimate is the floor, for a pattern
-            // so coarse that the whole path is one dash.
+        let device_length = self.approximate_length() * MAX_SCALE_FACTOR;
+        let fill = PATH_BASE_UNITS
+            .saturating_add(points)
+            .saturating_add((device_length / DEVICE_PIXELS_PER_UNIT).ceil() as u32);
+
+        match paint {
+            PathPaint::Fill(_) => fill,
+            PathPaint::Stroke { .. } => fill.saturating_mul(2),
             PathPaint::DashedStroke { dash, .. } => {
                 let dashes = (self.approximate_length() / dash.period())
                     .ceil()
                     .clamp(1.0, MAX_DASHES as f32) as u32;
-                // Four points per dash — two ends, each capped — at two
-                // triangles a point, which is the same per-point model the
-                // solid stroke uses.
-                dashes.saturating_mul(8).max(points.saturating_mul(2))
+                dashes
+                    .saturating_mul(UNITS_PER_DASH)
+                    .max(fill.saturating_mul(2))
             }
-        };
-
-        ((triangles.saturating_mul(3)) as f32 * SAFETY_MARGIN).ceil() as u32
+        }
     }
 
     /// A conservative estimate of the outline's length, for the dash count.
@@ -274,14 +280,27 @@ impl Outline {
     }
 }
 
-/// How much the estimate is inflated over the geometric model.
-///
-/// Lyon's fill tessellator adds vertices at self-intersections and its stroke
-/// tessellator adds them at joins and caps, and neither count is predictable
-/// from the outline alone. 1.6 is what `render::painter`'s calibration test
-/// found sufficient for every shape in this module across the tolerance range,
-/// with room left over — and the test fails if a future shape breaks it.
-pub const SAFETY_MARGIN: f32 = 1.6;
+/// The paint record and the few tiles any path is binned into, in budget
+/// units. GPUI's measured minimum on the shapes this module draws is 11 — a
+/// filled rectangle of any size, whose edge tiles merge — and the model's other
+/// two terms cover the rest of that floor.
+pub const PATH_BASE_UNITS: u32 = 8;
+
+/// The device-pixel length one budget unit of tile listings stands for. A
+/// straight edge measured at about 0.016 units per device pixel (a 1,860 px
+/// diagonal line, stroked, uploads 58 units at 2×); one unit per 40 pixels of
+/// the *whole* outline's length is at least that on every shape measured.
+pub const DEVICE_PIXELS_PER_UNIT: f32 = 40.0;
+
+/// The display scale the estimate assumes. The planner works in logical
+/// pixels and is not told the window's scale, so it prices the Retina case;
+/// binning happens in device pixels, where the same outline costs more.
+pub const MAX_SCALE_FACTOR: f32 = 2.0;
+
+/// What one dash uploads, in budget units. Measured at 1.8–3.5 per dash across
+/// the shapes here, dash-count dominated; six leaves room for the short paths
+/// whose caps are a larger share.
+pub const UNITS_PER_DASH: u32 = 6;
 
 /// The most dashes one path's estimate may charge for.
 ///
@@ -715,9 +734,12 @@ mod tests {
         );
     }
 
-    /// Phase 0's ordering, reproduced by the estimator: a polygon is cheap and
-    /// an ellipse is not. The ratio is what makes LOD degrade ellipses before
-    /// rectangles.
+    /// Phase 0's ordering, still kept by the estimator: a polygon is cheap and
+    /// an ellipse is not, which is what makes LOD degrade ellipses before
+    /// rectangles. Under GPUI 0.3 the ratio is the estimator's conservatism
+    /// more than the renderer's cost — the flattened points stand in for
+    /// curves, and GPUI measures a 160×90 ellipse and diamond much closer
+    /// together (23 and 20 units at 2×) than tessellation did.
     #[test]
     fn an_ellipse_costs_several_times_a_diamond() {
         let quality = RenderQuality::BALANCED;
@@ -725,7 +747,7 @@ mod tests {
         let ellipse = ellipse(rect()).estimated_vertices(fill(), quality);
 
         assert!(
-            ellipse > diamond * 3,
+            ellipse > diamond * 2,
             "ellipse {ellipse} vs diamond {diamond}"
         );
     }

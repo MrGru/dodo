@@ -25,4 +25,4 @@ description = "Every string dodo shows a user, as one enum per area of the app w
 gpui = ["dep:gpui-kit"]
 
 [dependencies]
-gpui-kit = { package = "gpui-kit", version = "0.6", default-features = false, features = ["component"], optional = true }
+gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = ["gpui-pre", "x11", "component"], optional = true }

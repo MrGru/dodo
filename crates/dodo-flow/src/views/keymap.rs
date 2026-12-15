@@ -261,8 +261,8 @@ mod tests {
     /// **The commit keystroke has to beat the field's own line break**, and
     /// nothing about scoping it to the canvas achieves that on its own.
     ///
-    /// `gpui-component`'s `Input` binds `secondary-enter` — `Cmd`+`Enter` on a
-    /// Mac, `Ctrl`+`Enter` elsewhere — to its own `Enter` action, which in a
+    /// `gpui-component`'s `Input` binds `Cmd`+`Enter` on a Mac and `Ctrl`+`Enter`
+    /// elsewhere to its own `Enter` action, which in a
     /// multi-line field inserts a newline. GPUI scores a binding by the
     /// **depth** at which its predicate matches the context stack, and the
     /// field's context is one node deeper than the wrapper's, so a predicate
@@ -287,9 +287,15 @@ mod tests {
                 .expect("every host has a way to finish a label from the keyboard");
 
             let mut keymap = Keymap::default();
-            // `crates/ui/src/input/state.rs`'s `init`, verbatim for this key.
+            // `gpui-base`'s `input::base::state` `init`, verbatim for this key:
+            // GPUI 0.3 dropped `secondary-` from static bindings, so the kit
+            // spells the platform's modifier out.
             keymap.add_bindings([KeyBinding::new(
-                "secondary-enter",
+                if host == HostOs::MacOs {
+                    "cmd-enter"
+                } else {
+                    "ctrl-enter"
+                },
                 gpui_kit::component::input::Enter {
                     secondary: true,
                     shift: false,

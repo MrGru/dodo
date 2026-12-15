@@ -300,8 +300,9 @@ impl ScreenAnchor {
 ///
 /// Three methods, because that is genuinely all the policy above needs — and
 /// because a wider trait would be a place for GPUI's vocabulary to leak back
-/// in. `render::painter` implements it for `gpui_kit::Path<Pixels>`; the tests here
-/// implement it for a `Vec<Vec2>`.
+/// in. `render::painter` implements it for its `BuiltPath` — under GPUI 0.3 a
+/// built path is opaque, so it carries its outline and rebuilds on a
+/// reposition; the tests here implement it for a `Vec<Vec2>`.
 pub trait CachedGeometry {
     /// The vertices this holds. **Denominates the byte bound** — see
     /// [`CACHE_BYTES_PER_VERTEX`].

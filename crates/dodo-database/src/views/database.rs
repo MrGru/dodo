@@ -2327,12 +2327,12 @@ mod tests {
     /// The page on a test window, with its constructor's disk load finished.
     fn mount(cx: &mut TestAppContext) -> (Entity<DatabaseView>, VisualTestContext) {
         cx.update(gpui_kit::component::init);
-        let window = cx.update(|cx| {
+        let opening = cx.update(|cx| {
             cx.open_window(Default::default(), |window, cx| {
                 cx.new(|cx| DatabaseView::new(window, cx))
             })
-            .unwrap()
         });
+        let window = cx.foreground_executor().block_test(opening).unwrap();
         let mut cx = VisualTestContext::from_window(window.into(), cx);
         let database: Entity<DatabaseView> = window.root(&mut cx).unwrap();
         cx.run_until_parked();

@@ -24,7 +24,7 @@ row means and on the two rules that outrank tidiness (a `code:` is a compatibili
    `src/encoder_decoder.rs` (multiple editors, mode switching). Constructor signature must be
    `pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self`, even if you do not need the
    window yet: `InputState::new` requires it and retrofitting it means touching every caller up
-   to `DodoApp::new`.
+   to `Layout::new`.
 2. **`src/main.rs`** — add `mod <tool>;`, alphabetically among the existing `mod` lines.
 3. **`assets/icons/<name>.svg`** — 24×24 Lucide outline
    (`fill="none" stroke="currentColor" stroke-width="2"`). gpui rasterizes the file and uses it as

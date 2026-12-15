@@ -60,12 +60,11 @@ default-members = [
     "crates/dodo-paths",
     "crates/dodo-updater",
 ]
-# `patches/gpui-pre-macos` is a vendored copy of that one GPUI package (see the
-# directory and `repro/`); `repro` is a standalone GPUI window-lifecycle
-# reproduction. Both are excluded for the same reason `tools/update-manifest`
-# is — a `[workspace]` table here otherwise claims every package below the root,
-# and `workspace.exclude` matches paths, not patterns.
-exclude = ["tools/update-manifest", "patches/gpui-pre-macos", "repro"]
+# `repro` is a standalone GPUI window-lifecycle reproduction, excluded for the
+# same reason `tools/update-manifest` is — a `[workspace]` table here otherwise
+# claims every package below the root, and `workspace.exclude` matches paths,
+# not patterns.
+exclude = ["tools/update-manifest", "repro"]
 
 [package]
 name = "dodo"
@@ -206,10 +205,14 @@ dodo-ime-core = { path = "crates/dodo-ime-core" }
 # keeps its own copies of the ones `src/window_icon.rs`, `src/tray` and the
 # Cleaner still name. See that crate's `lib.rs` for the seam.
 dodo-input-method = { path = "crates/dodo-input-method" }
-# The 0.6 facade owns the compatible GPUI, platform and component versions.
+# The 1.0 facade owns the compatible GPUI, platform and component versions.
 # `default-features = false` deliberately keeps the upstream asset bundle out:
-# `src/assets.rs` is Dodo's sole asset source.
-gpui-kit = { package = "gpui-kit", version = "0.6", default-features = false, features = ["component"] }
+# `src/assets.rs` is Dodo's sole asset source. That also turns off the two
+# defaults dodo does need, so they are named: `gpui-pre` selects the backend —
+# the official GPUI 0.3.0 crates, despite the feature's historical name — and
+# `x11` keeps Linux's X11 backend beside Wayland. Every crate names both, so a
+# crate built or tested on its own still has a backend.
+gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
 # `tree-sitter` (JSON), `tree-sitter-html` and `tree-sitter-yaml` are what make
 # the code editor actually colour text: without any of them the library's
 # highlighter compiles to a stub that returns no highlights. Three grammars
@@ -224,7 +227,10 @@ anyhow = "1.0"
 # `dodo-updater`, are the whole of dodo's HTTP surface, and this binary names
 # no HTTP client at all. It is the same shape `bollard` and `tokio` took when
 # Docker left: a feature crate takes its outside-world dependencies with it.
-rust-embed = "8.12.0"
+# `include-exclude` is what `src/assets.rs`'s `#[include]` filters need. It used
+# to arrive by feature unification through the 0.6 asset crate; GPUI Kit 1.0
+# only enables `rust-embed` under its `bundled` feature, which dodo leaves off.
+rust-embed = { version = "8.12.0", features = ["include-exclude"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # Reads macOS app-bundle Info.plist files and Mail metadata conservatively.
@@ -281,7 +287,7 @@ futures-channel = "0.3"
 # so a platform call is the only route.
 #
 # **Neither crate is new to the graph**: both versions are exactly what
-# `gpui_macos` already depends on, so this adds no package to `Cargo.lock` and
+# `gpui_platform_macos` already depends on, so this adds no package to `Cargo.lock` and
 # nothing new to compile beyond the two class modules the features below switch
 # on. Features are additive across a graph, so listing only what this call
 # needs is the whole cost. `NSResponder` is not decoration — it is
@@ -380,7 +386,7 @@ windows-sys = { version = "0.61", features = [
 winresource = { version = "0.1.31", default-features = false }
 
 [dev-dependencies]
-gpui-kit = { package = "gpui-kit", version = "0.6", default-features = false, features = ["component", "test-support"] }
+gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = ["component", "test-support"] }
 
 # ---------------------------------------------------------------------------
 # Build profiles
@@ -442,27 +448,3 @@ inherits = "release"
 debug = "full"
 split-debuginfo = "packed"
 strip = "none"
-
-# ---------------------------------------------------------------------------
-# GPUI macOS window-lifecycle fix (local patch)
-#
-# Overrides ONLY `gpui-pre-macos` with a vendored copy that is byte-identical to
-# published 0.3.4 except one additive hunk in `MacWindow::drop`: it removes the
-# GPUIView from its superview at window close. Without it, AppKit keeps the
-# content subview (and its first-responder / tracking-area / layer-backing /
-# input-context associations) retained past the window's own close, so the
-# view's ivar `Arc<MacWindowState>` is never released and the renderer's
-# CAMetalLayer plus ~65 MB of IOSurface leak on every true close-to-tray/reopen
-# cycle, never reclaiming. `patches/gpui-pre-macos/src/window.rs` carries the
-# hunk; `repro/` reproduces and verifies it.
-#
-# `gpui-pre`, `gpui-pre-apple`, `gpui-pre-platform`, `gpui-component` and
-# `gpui-kit` all stay on their registry identities — this is the one edge that
-# reaches `gpui-pre-macos` (macOS only). `patches/gpui-pre-macos` is in
-# `[workspace].exclude` above for the same reason `tools/update-manifest` is.
-#
-# Remove this section, that workspace exclusion and `patches/gpui-pre-macos/`
-# once an upstream release carries the same fix, then refresh the GPUI lockfile
-# in its own reviewed change.
-[patch.crates-io]
-gpui-pre-macos = { path = "patches/gpui-pre-macos" }

@@ -66,7 +66,6 @@ Change it only in its own reviewed commit, and pass `--locked` otherwise.
 │   └── dodo-ime-core/                           # Pure input-method engine
 ├── src/
 │   ├── main.rs         # Entry point: GPUI init, --version/--build-info, the window
-│   ├── app.rs          # DodoApp: top-level view holding the Layout
 │   ├── layout.rs       # Sidebar + main pane
 │   ├── tools.rs        # The tool table — one row per sidebar tool
 │   ├── settings/       # The Settings dialog

@@ -14,11 +14,11 @@
 //! the same `data_dir()` through [`dodo_cleaner::paths`] and scans the real
 //! machine, so what you see here is what the app shows.
 //!
-//! Two pieces of `src/app.rs`'s wiring are genuinely required and are the only
-//! reason this file is more than a `cx.new`. `Root` is what `open_dialog`
-//! pushes onto, and `Root::render_dialog_layer` — which belongs to the first
-//! view *under* `Root` — is what actually paints it; without both, the uninstall
-//! review dialog opens in state and never appears. The asset source is the
+//! Two pieces of `src/main.rs`'s window wiring are genuinely required and are
+//! the only reason this file is more than a `cx.new`. `Root` is what
+//! `open_dialog` pushes onto and, since GPUI Kit 0.7, what paints it; without
+//! it the uninstall review dialog opens in state and never appears. The asset
+//! source is the
 //! other: every category glyph is an `icons/<name>.svg` that some source has to
 //! resolve, with `gpui_kit::component_assets` behind it for the library's own carets
 //! and check marks. It reads `assets/` off disk rather than embedding a copy, so
@@ -59,15 +59,17 @@ struct CleanerWindow {
 }
 
 impl Render for CleanerWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.cleaner.clone())
-            .children(Root::render_dialog_layer(window, cx))
     }
 }
+
+// `App::open_window` returns a task since GPUI 0.3; this is what detaches it.
+use gpui_kit::TaskExt as _;
 
 fn main() {
     gpui_kit::application()
@@ -88,6 +90,6 @@ fn main() {
                 });
                 cx.new(|cx| Root::new(view, window, cx))
             })
-            .expect("failed to open window");
+            .detach_and_log_err(cx);
         });
 }

@@ -48,7 +48,7 @@ pub const MAX_CUBIC_SEGMENTS: u32 = 256;
 ///
 /// | | flattened points | painted vertices | estimated | ratio |
 /// |---|---:|---:|---:|---:|
-/// | clean rectangle, stroked | 4 | 24 | 39 | 1.6× — [`SAFETY_MARGIN`](crate::render::shapes::SAFETY_MARGIN), as designed |
+/// | clean rectangle, stroked | 4 | 24 | 39 | 1.6× — the tessellation-era estimate's safety margin, as designed |
 /// | **sketched rectangle, 2 strokes** | ~31 per stroke | 132 | 596 | **4.5×** |
 ///
 /// The per-point half of the model is fine — lyon emits about six vertices per

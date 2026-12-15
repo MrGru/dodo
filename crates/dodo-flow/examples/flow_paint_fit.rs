@@ -62,11 +62,15 @@ use std::time::Instant;
 use dodo_flow::{
     budgets,
     geometry::Vec2,
-    render::{painter::build_path, plan::PathPaint, shapes::Outline},
+    render::{
+        painter::{BuiltPath, build_path},
+        plan::PathPaint,
+        shapes::Outline,
+    },
 };
 use gpui_kit::{
-    AppContext, Background, Context, IntoElement, ParentElement, Path, Pixels, QuitMode, Render,
-    Styled, Window, WindowOptions, canvas, div, hsla, px, size,
+    AppContext, Background, Context, IntoElement, ParentElement, QuitMode, Render, Styled, Window,
+    WindowOptions, canvas, div, hsla, px, size,
 };
 
 /// The sweep. Chosen so the two coefficients are separable: the path count
@@ -111,7 +115,7 @@ impl Sample {
 /// A stroked polyline, because that is what an edge is and because the vertex
 /// count of a stroke is close to linear in its point count — which makes the
 /// sweep's independent variable actually independent.
-fn path_of(vertices: usize, seed: usize) -> Option<Path<Pixels>> {
+fn path_of(vertices: usize, seed: usize) -> Option<BuiltPath> {
     // A stroke emits roughly two triangles a segment, so six vertices; the
     // point count needed is the target over that.
     let points = (vertices / 6).max(2);
@@ -130,14 +134,14 @@ fn path_of(vertices: usize, seed: usize) -> Option<Path<Pixels>> {
             color: dodo_flow::models::Color::WHITE,
             width: 1.5,
         },
-        0.25,
+        2.0,
     )
 }
 
 /// A path guaranteed to be six vertices: the smallest a stroke can be, so the
 /// per-path term is measured with the per-vertex term as close to zero as it
 /// gets.
-fn tiny_path(seed: usize) -> Option<Path<Pixels>> {
+fn tiny_path(seed: usize) -> Option<BuiltPath> {
     let x = 40.0 + (seed % 37) as f32 * 3.0;
     let y = 40.0 + (seed % 23) as f32 * 5.0;
     let mut outline = Outline::with_capacity(2);
@@ -149,14 +153,14 @@ fn tiny_path(seed: usize) -> Option<Path<Pixels>> {
             color: dodo_flow::models::Color::WHITE,
             width: 1.5,
         },
-        0.25,
+        2.0,
     )
 }
 
 struct FitWindow {
     /// One built path set per configuration, tessellated once before any
     /// measurement so the sweep measures painting rather than lyon.
-    built: Vec<Vec<Path<Pixels>>>,
+    built: Vec<Vec<BuiltPath>>,
     config: usize,
     frame: u32,
     best_micros: f64,
@@ -204,7 +208,7 @@ impl FitWindow {
             // The clone is the measurement, not an artefact of it: `paint_path`
             // consumes its argument, so a cached path is cloned into it on
             // every frame it is painted. Phase 0 §3 correction 13.
-            window.paint_path(path.clone(), self.color);
+            window.paint_path(path.path(), self.color);
         }
         let micros = start.elapsed().as_secs_f64() * 1e6;
 
@@ -226,7 +230,7 @@ impl FitWindow {
             // The real vertex count, not the requested one — `build_path` decides.
             let actual: usize = self.built[self.config]
                 .iter()
-                .map(|path| path.vertices.len())
+                .map(|path| path.units() as usize)
                 .sum();
             self.samples.push(Sample {
                 paths: self.built[self.config].len(),
@@ -348,6 +352,9 @@ fn report(samples: &[Sample]) {
     println!("  guard must be a ceiling, so the constants pasted in should carry a margin.");
 }
 
+// `App::open_window` returns a task since GPUI 0.3; this is what detaches it.
+use gpui_kit::TaskExt as _;
+
 fn main() {
     gpui_kit::application()
         .with_quit_mode(QuitMode::LastWindowClosed)
@@ -362,6 +369,6 @@ fn main() {
             };
 
             cx.open_window(options, |_window, cx| cx.new(|_cx| FitWindow::new()))
-                .expect("failed to open window");
+                .detach_and_log_err(cx);
         });
 }

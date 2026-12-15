@@ -444,7 +444,7 @@ fn connection_menu(
     menu: PopupMenu,
     look: &ConnectionLook,
     view: &gpui_kit::Entity<DatabaseView>,
-    cx: &mut gpui_kit::Context<gpui_kit::component::tree::TreeState>,
+    cx: &gpui_kit::App,
 ) -> PopupMenu {
     let id = look.id;
     let connect_label = if look.connected {

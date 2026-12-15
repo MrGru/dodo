@@ -30,7 +30,7 @@ dodo-paths = { path = "../dodo-paths" }
 # The other 35 — `models`, `services` and `state` — are gpui-free on purpose:
 # the URI parser, the identity/write boundary, the value decoding, the four
 # drivers and the connection forest are all tested with no `App` and no frame.
-gpui-kit = { package = "gpui-kit", version = "0.6", default-features = false, features = ["component"] }
+gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
 
 # ---------------------------------------------------------------------------
 # The four backends.
@@ -103,7 +103,7 @@ serde_json = "1.0"
 
 [dev-dependencies]
 # `views::database`'s two mount tests need a `TestAppContext`.
-gpui-kit = { package = "gpui-kit", version = "0.6", default-features = false, features = [
+gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = [
     "component",
     "test-support",
     # `examples/database.rs` only. SQL highlighting matches the full app; the

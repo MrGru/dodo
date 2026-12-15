@@ -142,10 +142,8 @@ pub(super) mod row_layout {
     };
     use gpui_kit::prelude::FluentBuilder as _;
     use gpui_kit::{
-        AppContext as _, Axis, Bounds, Context, InteractiveElement as _, IntoElement,
-        ParentElement as _, Pixels, Render, SharedString, StyleRefinement, Styled as _,
-        TestAppContext, VisualTestContext, Window, WindowBounds, WindowOptions, div, point, px,
-        size,
+        Axis, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+        SharedString, Styled as _, TestAppContext, VisualTestContext, Window, div, px, size,
     };
 
     use super::super::{DIALOG_WIDTH, SIDEBAR_WIDTH};
@@ -209,7 +207,7 @@ pub(super) mod row_layout {
                 .child(
                     Settings::new("row-layout-probe")
                         .sidebar_width(SIDEBAR_WIDTH)
-                        .header_style(&StyleRefinement::default().hidden())
+                        .searchable(false)
                         .pages(vec![page]),
                 )
         }
@@ -219,20 +217,7 @@ pub(super) mod row_layout {
     fn edges(cx: &mut TestAppContext, width: Pixels, stacked: bool) -> (Pixels, Pixels) {
         cx.update(gpui_kit::component::init);
 
-        let window = cx
-            .update(|cx| {
-                cx.open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(Bounds {
-                            origin: point(px(0.), px(0.)),
-                            size: size(px(1200.), px(800.)),
-                        })),
-                        ..Default::default()
-                    },
-                    |_, cx| cx.new(|_| Probe { width, stacked }),
-                )
-            })
-            .unwrap();
+        let window = cx.open_window(size(px(1200.), px(800.)), |_, _| Probe { width, stacked });
         let mut cx = VisualTestContext::from_window(window.into(), cx);
         cx.run_until_parked();
 
@@ -298,7 +283,7 @@ pub(super) mod search_box {
     use gpui_kit::{
         AnyElement, AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement,
         ParentElement as _, Pixels, Render, Styled as _, TestAppContext, VisualTestContext, Window,
-        WindowBounds, WindowOptions, div, point, px, size,
+        div, px, size,
     };
 
     struct Delegate;
@@ -351,7 +336,6 @@ pub(super) mod search_box {
     // reproduction: the search box drawn as `SettingsView::render` builds it,
     // inside a real dialog mounted on a real `Root`.
 
-    use gpui_kit::StyleRefinement;
     use gpui_kit::component::setting::{SelectIndex, SettingGroup, SettingPage, Settings};
     use gpui_kit::component::{Root, WindowExt as _};
 
@@ -417,7 +401,7 @@ pub(super) mod search_box {
                     div().flex_1().min_h_0().child(
                         Settings::new("dodo-settings-0")
                             .sidebar_width(px(200.))
-                            .header_style(&StyleRefinement::default().hidden())
+                            .searchable(false)
                             .default_selected_index(SelectIndex {
                                 page_ix: 0,
                                 group_ix: None,
@@ -431,14 +415,12 @@ pub(super) mod search_box {
         }
     }
 
-    /// A base view that mounts the dialog layer, since `Root::render` does not
-    /// mount it itself.
+    /// An empty content view. `Root` hosts the dialog itself since GPUI Kit 0.7.
     struct Base;
 
     impl Render for Base {
-        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let dialog_layer = Root::render_dialog_layer(window, cx);
-            div().size_full().children(dialog_layer)
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full()
         }
     }
 
@@ -451,23 +433,10 @@ pub(super) mod search_box {
         // the settings body's fixed height, tall enough that the dialog's own
         // `overflow_y_scrollbar` engages — the condition a huge test viewport
         // would hide.
-        let window = cx
-            .update(|cx| {
-                cx.open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(Bounds {
-                            origin: point(px(0.), px(0.)),
-                            size: size(px(900.), px(620.)),
-                        })),
-                        ..Default::default()
-                    },
-                    |window, cx| {
-                        let view = cx.new(|_| Base);
-                        cx.new(|cx| Root::new(view, window, cx))
-                    },
-                )
-            })
-            .unwrap();
+        let window = cx.open_window(size(px(900.), px(620.)), |window, cx| {
+            let view = cx.new(|_| Base);
+            Root::new(view, window, cx)
+        });
         let cx = &mut VisualTestContext::from_window(window.into(), cx);
         cx.run_until_parked();
 

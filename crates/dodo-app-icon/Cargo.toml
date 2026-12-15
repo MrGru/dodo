@@ -10,5 +10,5 @@ description = "The icons dodo draws: one enum naming every SVG under `assets/ico
 # path the binary's `Assets` source resolves — so it moves without the artwork
 # moving.
 [dependencies]
-# The 0.6 facade re-exports GPUI; the component crate below resolves to its matching GPUI family.
-gpui-kit = { package = "gpui-kit", version = "0.6", default-features = false, features = ["component"] }
+# The 1.0 facade re-exports GPUI; the component crate below resolves to its matching GPUI family.
+gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = ["gpui-pre", "x11", "component"] }

@@ -38,10 +38,10 @@
 //!   cannot be a plain `Some("Dodo")` relying on precedence: no input binds `p`
 //!   to anything, so a binding that merely sat *above* the input would win and
 //!   the letter would vanish from every text field in the app.
-//! - **A dialog keeps Escape.** Dialogs are painted by
-//!   `Root::render_dialog_layer`, which `DodoApp::render` mounts as a **sibling**
-//!   of the pane — so a dialog's dispatch path does not contain `Dodo` at all
-//!   and none of these bindings can match while one is open.
+//! - **A dialog keeps Escape.** Dialogs are painted by `Root`'s overlay layer,
+//!   which `Root` mounts as a **sibling** of the pane — so a dialog's dispatch
+//!   path does not contain `Dodo` at all and none of these bindings can match
+//!   while one is open.
 //!
 //! # What `Esc` does now, and what it did before
 //!
@@ -340,7 +340,7 @@ mod tests {
         ));
 
         // Outside the pane entirely — which is where a dialog's focus path sits,
-        // because `DodoApp::render` mounts the dialog layer as a sibling.
+        // because `Root` mounts its overlay layer as a sibling of the pane.
         assert!(!matches(NORMAL_MODE, &["Root", "Dialog"]));
         assert!(!matches(NORMAL_MODE, &["Root", "Dialog", "Input"]));
     }

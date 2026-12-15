@@ -32,7 +32,7 @@ dodo-dialog-slot = { path = "../dodo-dialog-slot" }
 # on purpose: the manifest parse, the SemVer comparison, the incremental
 # SHA-256, the four installers and the whole state machine are tested with no
 # `App` and no frame.
-gpui-kit = { package = "gpui-kit", version = "0.6", default-features = false, features = ["component"] }
+gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
 # The HTTP client, on the identical line the binary used to carry for it.
 # `default-features = false` drops `default-tls`, `charset` and `system-proxy`;
 # `rustls` then selects rustls with the platform certificate verifier, so no

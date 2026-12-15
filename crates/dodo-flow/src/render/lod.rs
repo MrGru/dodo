@@ -906,14 +906,16 @@ mod tests {
     #[test]
     fn the_ladder_walks_down_one_rung_at_a_time_rather_than_jumping() {
         let budgets = budgets();
-        // Sized so `Full` misses and `Coarse` fits: enough edges that curve
-        // tessellation is too expensive, few enough that the count is fine.
+        // Sized so `Full` misses and `Coarse` fits. Under GPUI 0.3 the two
+        // rungs differ only in flattened points — the upload no longer depends
+        // on the tolerance — so the window between them is narrow, and only
+        // long edges reach the upload ceiling before the path count binds.
         let mut edges = 1;
         let load = loop {
             let load = SceneLoad {
                 visible_nodes: 20,
                 visible_edges: edges,
-                mean_edge_screen_length: 400.0,
+                mean_edge_screen_length: 1500.0,
                 path_bodied_fraction: 0.0,
                 mean_node_screen_size: 160.0,
             };

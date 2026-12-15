@@ -1996,7 +1996,7 @@ fn install_preview_input(
     }
     {
         let (hitbox, view) = (hitbox.clone(), view.clone());
-        window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
                 return;
             }

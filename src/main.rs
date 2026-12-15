@@ -17,7 +17,6 @@
 // to route a pasted cURL command; this alias is what keeps all of those lines
 // reading `crate::api_explorer::…`. There is no `src/api_explorer/` any more.
 use dodo_api_explorer as api_explorer;
-mod app;
 // The icon set moved out to `crates/dodo-app-icon`; this alias is what keeps the
 // 39 modules that draw one spelling it `crate::app_icon::AppIcon`. There is no
 // `src/app_icon.rs` any more — the crate is the whole of it.
@@ -251,11 +250,11 @@ mod updater_build_info {
 }
 mod window_icon;
 
-// GPUI Kit 0.6 is the application facade and owns the GPUI type universe.
+// GPUI Kit 1.0 is the application facade and owns the GPUI type universe.
 use gpui_kit::component::*;
 use gpui_kit::*;
 
-use crate::{app::DodoApp, assets::Assets};
+use crate::assets::Assets;
 
 // Closes the window, and with it — see `QuitMode::LastWindowClosed` below — the
 // app. Bound on macOS only; see `init_close_window_binding`.
@@ -380,7 +379,7 @@ fn main() {
             // Input-method settings are loaded before its platform listener starts.
             input_method::load(cx).await;
 
-            cx.update(|cx| {
+            let opening = cx.update(|cx| {
                 // Theme, font size, border radius and language, in that
                 // order — see `settings::apply_session`.
                 settings::apply_session(cx);
@@ -391,26 +390,19 @@ fn main() {
                 // running without a way back.
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 if tray::init(cx) && startup_launch {
-                    return;
+                    return None;
                 }
 
-                open_main_window(cx).expect("Failed to open window");
+                Some(open_main_window(cx))
             });
+            if let Some(opening) = opening {
+                opening.await.expect("Failed to open window");
+            }
         })
         .detach();
     });
 }
 
-/// Opens dodo's one window, restored the way the session left it.
-///
-/// **Extracted so the tray's "Open Dodo" can call it too.** A user who closed
-/// the window keeps the process — see `tray::init` — and reopening has to
-/// go through exactly this, or the window comes back ignoring its saved
-/// rectangle, its saved display and the layout's minimum size. A second copy of
-/// these options that drifts from this one is the bug this shape prevents.
-///
-/// Fallible rather than panicking, because the tray's caller must not take the
-/// process down; `main` still treats a failure at launch as fatal.
 /// Docker's running containers in the Database Explorer's own plain shape.
 /// Only published ports cross: an unpublished one is unreachable from here.
 fn local_database_containers() -> Vec<database::models::local::LocalContainer> {
@@ -435,18 +427,32 @@ fn local_database_containers() -> Vec<database::models::local::LocalContainer> {
         .collect()
 }
 
-fn open_main_window(cx: &mut App) -> Result<WindowHandle<Root>> {
+/// Opens dodo's one window, restored the way the session left it.
+///
+/// **Extracted so the tray's "Open Dodo" can call it too.** A user who closed
+/// the window keeps the process — see `tray::init` — and reopening has to
+/// go through exactly this, or the window comes back ignoring its saved
+/// rectangle, its saved display and the layout's minimum size. A second copy of
+/// these options that drifts from this one is the bug this shape prevents.
+///
+/// A task rather than a handle, because GPUI 0.3 opens windows asynchronously.
+/// Fallible rather than panicking, because the tray's caller must not take the
+/// process down; `main` still treats a failure at launch as fatal.
+///
+/// `gpui_kit::open_window` wraps the layout in `Root`, which since GPUI Kit 0.7
+/// hosts dialogs and notifications itself — so the layout is the window's
+/// content directly, with no view in between to paint those layers.
+fn open_main_window(cx: &mut App) -> Task<Result<()>> {
     // A close-to-tray macOS app uses the accessory activation policy to leave
     // the Dock. Restore the regular policy before opening a real window.
     #[cfg(target_os = "macos")]
     window_icon::set_macos_dock_visible(true);
 
     let options = window_options(cx);
-    cx.open_window(options, |window, cx| {
-        let view = cx.new(|cx| DodoApp::new(window, cx));
-        // This first level on the window, should be a Root.
-        cx.new(|cx| Root::new(view, window, cx))
-    })
+    let opening = gpui_kit::open_window(options, cx, |window, cx| {
+        cx.new(|cx| layout::Layout::new(window, cx))
+    });
+    cx.spawn(async move |_| opening.await.map(drop))
 }
 
 /// Where and how the window opens. Read from the session every time, so a

@@ -42,7 +42,7 @@ dodo-paths = { path = "../dodo-paths" }
 # world<->screen formula — are gpui-free on purpose and are unit tested with no
 # `App` and no window. That boundary is what makes the engine testable, and
 # `lib.rs` records why it is very hard to recover once lost.
-gpui-kit = { package = "gpui-kit", version = "0.6", default-features = false, features = ["component"] }
+gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
 # The versioned document format (`models::serialization`). `serde_json`'s
 # `Value` is also the migration ladder's currency: a step rewrites the parsed
 # JSON of an older version, so a migration never has to keep a copy of a
@@ -55,7 +55,7 @@ serde_json = "1.0"
 # proved to own the keyboard the moment it opens, and that is a window
 # question no pure test can ask. The same package the shipped build already
 # takes — only the feature is new — exactly as `dodo-database` does it.
-gpui-kit = { package = "gpui-kit", version = "0.6", default-features = false, features = [
+gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = [
     "component",
     "test-support",
 ] }

@@ -3,9 +3,10 @@ name: gpui-component-recipes
 description: Verified gpui-component widget APIs for dodo - text inputs and code editors (InputState/Input), inline diagnostics, Select dropdowns, dialogs and the Settings panel, Sidebar menus, Buttons, Icons, the trait imports each one needs, and how gpui decides which key binding wins. Load before writing or editing any render/new method that builds a gpui-component widget, before adding or changing a key binding, focus handle or key context, when a widget call does not compile ("no method named ...", "trait not in scope"), when a widget builds but nothing appears on screen, or when a keystroke reaches the wrong handler or none at all.
 ---
 
-Pinned revision: `gpui-component` **3c270ed** (see `Cargo.lock`). Source of truth is
-`~/.cargo/git/checkouts/gpui-component-*/3c270ed/crates/ui/src`. Every snippet below was
-compiled against that revision.
+Pinned version: `gpui-kit` **1.0.0** from crates.io (see `Cargo.lock`), which brings
+`gpui-component` / `gpui-base` 1.0.0 on official GPUI 0.3.0. Source of truth is
+`~/.cargo/registry/src/*/gpui-component-1.0.0/src` and `gpui-base-1.0.0/src`. The snippets below
+were first written against an earlier git revision; where 1.0 changed one, the compiler says so.
 
 Upstream ships its own skills at `<checkout>/skills/{gpui,gpui-component}/`. They are good on
 GPUI fundamentals (entities, elements, focus, actions) — read them for that. They are **stale on
@@ -50,9 +51,9 @@ with `KeyContext::parse` + `KeyBindingContextPredicate::depth_of`, which needs n
   so *none* of your `key_context`s are in the path and none of your bindings match. If a binding
   must work before the user has clicked anything, give the view a `FocusHandle`, `track_focus` it
   on the element carrying the context, and `window.focus(&handle, cx)` in its constructor.
-- **A dialog is not inside your pane.** `Root::render_dialog_layer` is mounted by `DodoApp::render`
-  as a *sibling* of `Layout`, so a dialog's focus path contains none of the pane's contexts. You do
-  not need to exclude dialogs from a pane-scoped binding; they are already out of reach.
+- **A dialog is not inside your pane.** `Root` mounts its overlay layer as a *sibling* of `Layout`,
+  so a dialog's focus path contains none of the pane's contexts. You do not need to exclude dialogs
+  from a pane-scoped binding; they are already out of reach.
 
 ## `track_focus` focuses on mouse-down, **after** your own handler
 
@@ -74,25 +75,14 @@ case, and its `the_press_that_opens_a_caret_does_not_hand_the_keyboard_back` sho
 it: **dispatch the real event** (`Window::dispatch_event`, which is public) rather than calling
 the handler, because a handler-level test cannot see a listener nobody in the repo registered.
 
-## Overlays are mounted by us, never by `Root`
+## Overlays are hosted by `Root` — do not paint them yourself
 
-`Root::render` paints only its child view plus the tooltip and native-menu overlays.
-`window.open_dialog(..)` merely pushes onto `Root::active_dialogs`; the builder closure runs
-**only** from `Root::render_dialog_layer`. Omit that call and the dialog opens in state and is
-never painted — the click looks dead with no error anywhere. `src/app.rs` (the first-level view
-under `Root`) is where it belongs:
-
-```rust
-impl Render for DodoApp {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dialog_layer = Root::render_dialog_layer(window, cx);
-        div().size_full().child(self.layout.clone()).children(dialog_layer)
-    }
-}
-```
-
-The same contract holds for `Root::render_sheet_layer` and `Root::render_notification_layer`;
-add each the day a sheet or notification is used, or it fails the same silent way.
+Since GPUI Kit 0.7, `Root` hosts dialogs, sheets and notifications itself: component `init`
+registers a per-window overlay plugin, and `Root::render` mounts it as a sibling of the content
+view. The old `Root::render_dialog_layer` / `render_sheet_layer` / `render_notification_layer`
+calls are gone, and so is the first-level view dodo used to need to make them. `src/main.rs`
+opens the window with `gpui_kit::open_window`, which wraps `Layout` in `Root` directly. Anything
+that opens its own window (an example, a test harness) needs a `Root` and nothing more.
 
 ## Trait imports
 
@@ -488,8 +478,8 @@ Four behaviours that surprise people:
   resizable width, which is the price.
 - `SettingField<T>` implements `Styled`, and the refinement lands on the field's own control
   (e.g. the dropdown `Button`). That is the hook for highlighting one item.
-  `header_style(&StyleRefinement::default().hidden())` is the hook for hiding the built-in
-  search box; the sidebar's header wrapper still contributes its `pt_3`.
+  `Settings::searchable(false)` leaves the built-in search box out (GPUI Kit 1.0); dodo draws
+  its own over the dialog.
 
 ## Searchable `List` — the command-palette primitive
 

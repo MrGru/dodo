@@ -78,8 +78,8 @@ use crate::{
     commands::LayerAction,
     geometry::{Rect, Vec2},
     models::{
-        Color, ElementStyle, FillStyle, FontFamily, FontSize, RenderQuality, SketchStyle,
-        Sloppiness, TextAlign, VerticalAlign,
+        Color, ElementStyle, FillStyle, FontFamily, FontSize, SketchStyle, Sloppiness, TextAlign,
+        VerticalAlign,
     },
     properties::{
         Alignment, ArrowEnd, ArrowKind, Availability, BACKGROUND_SWATCHES, ControlState,
@@ -134,11 +134,6 @@ const SCROLLBAR_GUTTER_PIXELS: f32 = 16.0;
 
 /// The stroke width the glyphs are drawn at, in screen pixels.
 const GLYPH_STROKE: f32 = 1.4;
-
-/// The tolerance the glyphs are flattened at — tighter than the canvas's
-/// balanced default, for the reason `views::palette` gives: a 16 px glyph has
-/// no room to hide a facet, and there are a few dozen of them once per frame.
-const GLYPH_QUALITY: RenderQuality = RenderQuality::PRECISE;
 
 /// The hand the three Sloppiness samples are drawn with.
 ///
@@ -1149,10 +1144,10 @@ fn paint(glyph: PanelGlyph, ink: Hsla) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds: Bounds<Pixels>, (), window, _| {
+            let scale_factor = window.scale_factor();
             for (outline, paint) in strokes(glyph, inset(bounds), color) {
-                if let Some(path) = build_path(&outline, paint, GLYPH_QUALITY.flattening_tolerance)
-                {
-                    window.paint_path(path, to_hsla(paint.color()));
+                if let Some(path) = build_path(&outline, paint, scale_factor) {
+                    window.paint_path(path.path(), to_hsla(paint.color()));
                 }
             }
         },
@@ -1561,10 +1556,8 @@ pub(super) fn chrome_vertex_bound() -> usize {
             .map(PanelGlyph::Action),
         )
         .flat_map(|glyph| strokes(glyph, box_, Color::WHITE))
-        .filter_map(|(outline, paint)| {
-            build_path(&outline, paint, GLYPH_QUALITY.flattening_tolerance)
-        })
-        .map(|path| path.vertices.len())
+        .filter_map(|(outline, paint)| build_path(&outline, paint, 2.0))
+        .map(|path| path.units() as usize)
         .sum()
 }
 

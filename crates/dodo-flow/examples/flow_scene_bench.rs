@@ -52,7 +52,7 @@ use dodo_flow::{
         GridLimits, GridSettings, Outline, PaintPlan, RenderSnapshot, SceneInk, SceneOptions,
         cache::{CacheStats, GeometryCache, ScreenAnchor},
         lod::LodPlan,
-        painter::build_path,
+        painter::{BuiltPath, build_path},
         plan::{
             ImagePrimitive, PathPaint, PathPrimitive, PrimitiveSink, QuadPrimitive, TextPrimitive,
         },
@@ -67,6 +67,10 @@ use dodo_flow::{
 
 /// **A painter with no window.**
 ///
+/// The display scale a built path is measured at: a Retina window, which is
+/// what the budgets' macOS row is for. GPUI 0.3 bins in device pixels.
+const BENCH_SCALE: f32 = 2.0;
+
 /// `render::painter::build_path` is where tessellation actually happens, and it
 /// needs no `App` and no `Window` — it is lyon behind a GPUI type. So the
 /// harness can implement [`PrimitiveSink`] itself and get two things a window
@@ -94,13 +98,13 @@ impl PrimitiveSink for HeadlessPainter {
 
     fn path(&mut self, path: &PathPrimitive) -> u32 {
         let start = Instant::now();
-        let built = build_path(&path.outline, path.paint, path.quality.flattening_tolerance);
+        let built = build_path(&path.outline, path.paint, BENCH_SCALE);
         self.tessellation_nanos += start.elapsed().as_nanos();
 
         match built {
             Some(built) => {
                 self.paths += 1;
-                let vertices = built.vertices.len() as u32;
+                let vertices = built.units();
                 self.vertices += vertices;
                 vertices
             }
@@ -1134,14 +1138,15 @@ fn measure_sketch_primitives() {
 /// Tessellates one outline `REPEATS` times and reports its vertices and its
 /// per-build cost.
 fn tessellate(outline: &Outline, paint: PathPaint, quality: RenderQuality) -> (u32, f64) {
-    let tolerance = quality.flattening_tolerance;
-    let vertices = build_path(outline, paint, tolerance)
-        .map(|path| path.vertices.len() as u32)
+    // GPUI 0.3 takes no tolerance; the rung still prices the estimate.
+    let _ = quality;
+    let vertices = build_path(outline, paint, BENCH_SCALE)
+        .map(|path| path.units())
         .unwrap_or(0);
 
     let start = Instant::now();
     for _ in 0..REPEATS {
-        std::hint::black_box(build_path(outline, paint, tolerance));
+        std::hint::black_box(build_path(outline, paint, BENCH_SCALE));
     }
     (vertices, micros(start.elapsed(), REPEATS))
 }
@@ -1257,7 +1262,7 @@ fn measure_geometry_cache_styled(spec: SceneSpec, budgets: &RenderBudgets, style
     let mut snapshot = RenderSnapshot::new();
     let mut plan = PaintPlan::new();
     let options = scene_options(budgets);
-    let mut cache: GeometryCache<gpui_kit::Path<gpui_kit::Pixels>> = GeometryCache::new(budgets);
+    let mut cache: GeometryCache<BuiltPath> = GeometryCache::new(budgets);
 
     let frames = 60;
     let mut cold = CacheStats::default();
@@ -1333,7 +1338,7 @@ fn measure_geometry_cache_styled(spec: SceneSpec, budgets: &RenderBudgets, style
 /// A sink that goes through §23's cache, exactly as `WindowPainter` does, but
 /// throws the path away instead of painting it.
 struct CachingSink<'a> {
-    cache: &'a mut GeometryCache<gpui_kit::Path<gpui_kit::Pixels>>,
+    cache: &'a mut GeometryCache<BuiltPath>,
     tessellations: u32,
 }
 
@@ -1342,14 +1347,13 @@ impl PrimitiveSink for CachingSink<'_> {
 
     fn path(&mut self, path: &PathPrimitive) -> u32 {
         if let Some(cached) = path.key.and_then(|key| self.cache.get(&key)) {
-            return cached.vertices.len() as u32;
+            return cached.units();
         }
-        let Some(built) = build_path(&path.outline, path.paint, path.quality.flattening_tolerance)
-        else {
+        let Some(built) = build_path(&path.outline, path.paint, BENCH_SCALE) else {
             return 0;
         };
         self.tessellations += 1;
-        let vertices = built.vertices.len() as u32;
+        let vertices = built.units();
         if let Some(key) = path.key {
             self.cache.insert(key, built);
         }

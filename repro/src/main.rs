@@ -12,21 +12,17 @@
 //! reach — NOT hide/minimize), in a loop of N cycles, all on the app run loop
 //! (never on process exit).
 //!
-//! It depends on the vendored `../patches/gpui-pre-macos`, which carries the fix
-//! (`MacWindow::drop` now removes the `GPUIView` from its superview so the view
-//! deallocates and releases its `Arc<MacWindowState>` — freeing the renderer's
-//! `CAMetalLayer` and IOSurfaces). This binary prints `[REPRO-SAMPLE]` footprint
-//! rows after each open+draw and again after each true close.
+//! It runs on the same backend dodo ships: official `gpui_platform_macos`
+//! 0.3.0, unpatched. dodo used to carry a vendored `gpui-pre-macos` whose
+//! `MacWindow::drop` removed the `GPUIView` from its superview (commit
+//! `66e90e5`); upstream 0.3.0 releases the window's state on its own, so the
+//! patch is gone. This binary prints `[REPRO-SAMPLE]` footprint rows after
+//! each open+draw and again after each true close.
 //!
-//! Expected with the fix: IOSurface returns to a small baseline after every true
-//! close instead of climbing — no per-cycle staircase.
-//!
-//! To reproduce the ORIGINAL leak, revert the one `NSView::removeFromSuperview`
-//! line in `../patches/gpui-pre-macos/src/window.rs`: IOSurface then staircases
-//! (~7-8 MB per cycle for this tiny window) and never reclaims. The owner was
-//! pinned with temporary `eprintln!` counters at `MacWindowState::drop`,
-//! `dealloc_window` and `dealloc_view`: without the fix the view's `dealloc`
-//! (and thus `MacWindowState::drop`) never fires, so the surfaces leak.
+//! Expected: IOSurface returns to a small baseline after every true close
+//! instead of climbing — no per-cycle staircase. A staircase (the old backend
+//! measured ~3.8 MB per cycle for this tiny window) means a GPUI bump brought
+//! the leak back; see the root `AGENTS.md` for what to do then.
 //!
 //! Env knobs (all optional): `REPRO_CYCLES` (default 3), `REPRO_OPEN_WAIT` secs
 //! (1.0), `REPRO_CLOSE_WAIT` secs (10.0), `REPRO_FINAL_IDLE` secs (0.0 — set to
@@ -76,11 +72,14 @@ fn main() {
 
             for n in 1..=cycles {
                 // --- open + draw a frame ---
-                let handle: WindowHandle<Frame> = cx.update(|cx| {
-                    let options = window_options(cx);
-                    cx.open_window(options, |_, cx| cx.new(|_| Frame))
-                        .expect("open_window failed")
-                });
+                // `open_window` returns a task since GPUI 0.3.
+                let handle: WindowHandle<Frame> = cx
+                    .update(|cx| {
+                        let options = window_options(cx);
+                        cx.open_window(options, |_, cx| cx.new(|_| Frame))
+                    })
+                    .await
+                    .expect("open_window failed");
                 let _ = cx.update(|cx| cx.activate(true));
                 cx.background_executor().timer(open_wait).await;
                 sample(pid, &format!("cycle {n}: after open + draw"));

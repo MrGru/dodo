@@ -21,6 +21,17 @@
 //! produce a **uniformly black window**. No panic, no warning — dodo installs
 //! no logger, so the `log::error!` goes nowhere.
 //!
+//! **Under GPUI 0.3 (GPUI Kit 1.0) a "vertex" here is a budget unit, not a
+//! vertex.** Paths are no longer tessellated: GPUI bins a path's curves into
+//! tiles and uploads one paint record, the tiles and each tile's curve list.
+//! `render::painter::upload_units` counts exactly those records in
+//! [`METAL_BYTES_PER_UPLOADED_VERTEX`]-sized units, so every ceiling below keeps
+//! its derivation — `gpui_platform_apple` 0.3.0 still caps the instance buffer
+//! at 256 MiB and still returns from `draw` without presenting when a frame
+//! overflows it. What does **not** carry over is the time-based half: the
+//! paint-cost coefficients and per-frame targets were measured on the
+//! tessellating renderer and are owed a re-run of `flow_paint_fit` on this one.
+//!
 //! So exceeding the budget is a *correctness* failure, and two things follow
 //! that shape the rest of the engine:
 //!
@@ -150,21 +161,24 @@ pub const UNMEASURED_DISCOUNT: f32 = 0.5;
 /// checks this reserve is at least twice that total for future controls.
 pub const CHROME_PATH_VERTEX_RESERVE: u32 = 100_000;
 
-/// The bytes `gpui_macos` uploads per path vertex.
+/// The size of one budget unit, in bytes of uploaded path instance data.
 ///
-/// `PathRasterizationVertex` is `{ xy: Point<ScaledPixels>, st: Point<f32>,
-/// color: Background, bounds: Bounds<ScaledPixels> }` = 8 + 8 + 72 + 16 = **104
-/// bytes**, measured with `size_of` against the pinned gpui. The 72-byte
-/// `Background` is a full gradient descriptor replicated onto every vertex,
-/// which is why the ceiling arrives so much sooner than a vertex count
-/// suggests.
+/// It was the tessellating renderer's `PathRasterizationVertex` —
+/// `{ xy, st, color: Background, bounds }` = 8 + 8 + 72 + 16 = **104 bytes**,
+/// measured with `size_of` — and is kept as the unit so the ceilings below keep
+/// their meaning. Under GPUI 0.3 a path uploads a `PathPaint`, `PathTile`s and
+/// `PathCurve`s instead, and `render::painter::upload_units` divides their
+/// exact `size_of` total by this.
 pub const METAL_BYTES_PER_UPLOADED_VERTEX: u32 = 104;
 
 /// The bytes one cached vertex costs *in dodo's own geometry cache*.
 ///
-/// `PathVertex<Pixels>` is **32 bytes** (measured), not the 104 the renderer
-/// uploads — the cache holds gpui's `Path`, and the 104-byte expansion happens
-/// inside the Metal renderer. This is the number
+/// It was `PathVertex<Pixels>`'s **32 bytes** (measured) when the cache held
+/// tessellated paths. It now holds a `render::painter::BuiltPath` — GPUI's
+/// curve list plus the window-space outline it was built from — and charges
+/// the same 32 bytes per budget unit, which is an approximation rather than a
+/// measurement: a unit is 104 uploaded bytes, and every curve the cache holds
+/// is uploaded at least once. This is the number
 /// [`RenderBudgets::geometry_cache_max_bytes`] is denominated against: a
 /// 200-vertex Bézier is 6.4 KB, and a 300,000-edge scene would be ~1.9 GB if
 /// it were all cached, which is why the cache is byte-bounded and
@@ -467,6 +481,9 @@ impl RenderBudgets {
 /// can be re-measured independently on other hardware — they are properties of
 /// a machine and a window size as much as of a renderer, and treating them as
 /// universal is how a constant outlives its truth.
+// The ceilings below survive the move to GPUI 0.3 by derivation (see the
+// module doc); the frame-time targets were measured on the tessellating
+// renderer at gpui `a1230fc` and have not been re-measured on 0.3.
 const METAL: RenderBudgets = RenderBudgets {
     backend: RenderBackend::Metal,
     provenance: Provenance::Measured {

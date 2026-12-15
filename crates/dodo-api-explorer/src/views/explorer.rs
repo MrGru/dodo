@@ -1314,12 +1314,12 @@ mod lifecycle_tests {
     #[gpui_kit::test]
     fn closing_a_tab_and_window_releases_their_tabs(cx: &mut TestAppContext) {
         cx.update(gpui_kit::component::init);
-        let window = cx.update(|cx| {
+        let opening = cx.update(|cx| {
             cx.open_window(Default::default(), |window, cx| {
                 cx.new(|cx| ApiExplorer::new(window, cx))
             })
-            .unwrap()
         });
+        let window = cx.foreground_executor().block_test(opening).unwrap();
         let mut visual = VisualTestContext::from_window(window.into(), cx);
         let explorer = window.root(&mut visual).unwrap();
         let closed_tab = explorer.read_with(&visual, |view, _| view.tabs[0].downgrade());

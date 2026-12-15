@@ -30,7 +30,7 @@ dodo-paths = { path = "../dodo-paths" }
 # these two. The other 90 files in this crate are gpui-free on purpose: the
 # scanners, the safety boundary and the state machine are all tested with no
 # `App` and no frame.
-gpui-kit = { package = "gpui-kit", version = "0.6", default-features = false, features = ["component"] }
+gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
 # `core::ignore`'s persisted document, and the JSON `docker_cache`,
 # `services::ignore_store` and Windows' Installed Apps inventory read.
 serde = { version = "1.0", features = ["derive"] }
@@ -93,7 +93,7 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 # One test only: `views::cleaner_view`'s headless layout-state regression test
 # needs a `TestAppContext`.
-gpui-kit = { package = "gpui-kit", version = "0.6", default-features = false, features = [
+gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = [
     "component",
     "test-support",
 ] }

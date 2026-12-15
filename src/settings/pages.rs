@@ -24,9 +24,10 @@ use crate::session::Session;
 /// drawn with the accent colour so the user can see where they landed.
 ///
 /// Each item still repeats its section name as a search keyword. The library's
-/// own search box — which is what those keywords feed — is styled away in
-/// [`super::view::SettingsView::render`] so the dialog does not end up with two search
-/// boxes, but the keywords cost nothing and keep it working if it comes back.
+/// own search box — which is what those keywords feed — is left out with
+/// `searchable(false)` in [`super::view::SettingsView::render`] so the dialog
+/// does not end up with two search boxes, but the keywords cost nothing and keep
+/// it working if it comes back.
 pub(super) fn pages(
     layout: &WeakEntity<Layout>,
     highlight: Option<Setting>,

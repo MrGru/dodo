@@ -16,10 +16,10 @@ description = "One dialog at a time: the per-marker slot the dialogs with more t
 # `App`, `Global` and `Window`, plus `WindowExt::has_active_dialog` — the one
 # question this module asks the window and the only reason the component
 # library is named here at all.
-gpui-kit = { package = "gpui-kit", version = "0.6", default-features = false, features = ["component"] }
+gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
 
 [dev-dependencies]
 # `#[gpui::test]`, for the two tests that play the caller's half of the
 # protocol against an `App`. A real dialog stack stays out of reach — see the
 # module doc — so this is the whole of what the tests need.
-gpui-kit = { package = "gpui-kit", version = "0.6", default-features = false, features = ["component", "test-support"] }
+gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = ["component", "test-support"] }

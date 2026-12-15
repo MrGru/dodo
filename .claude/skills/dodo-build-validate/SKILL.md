@@ -5,34 +5,19 @@ description: How to build, test and actually verify a change in dodo - the editi
 
 ## Toolchain
 
-`edition = "2024"` in `Cargo.toml` and `.rustfmt.toml`, so Rust **1.85 or newer**. There is no
-`rust-toolchain.toml`; whatever `rustc` is on PATH is used. macOS is the only platform exercised
-so far.
+`edition = "2024"` in `Cargo.toml` and `.rustfmt.toml`, and official GPUI 0.3 (under GPUI Kit
+1.0) uses `std`'s `drop_guard`, so Rust **1.100 or newer** — an older `rustc` fails inside `gpui`
+with `E0658 use of unstable library feature drop_guard`. There is no `rust-toolchain.toml`;
+whatever `rustc` is on PATH is used. macOS is the only platform exercised so far.
 
-## The four git dependencies
+## The GPUI stack comes from crates.io, pinned by `Cargo.lock`
 
-`gpui` and `gpui_platform` come from `zed-industries/zed`; `gpui-component` and
-`gpui-component-assets` from `longbridge/gpui-component`. None of the four names a `rev`, `tag`
-or `branch` in `Cargo.toml`, so **`Cargo.lock` is the only thing pinning them**:
-
-| crate | pinned rev |
-|---|---|
-| `gpui`, `gpui_platform` | zed `a1230fc` |
-| `gpui-component` | `3c270ed` |
-| `gpui-component-assets` | `b004e59` (a *different* rev of the same repo — hence two cargo checkouts) |
-
-Consequences:
-
-- **Never run `cargo update` casually.** It moves all four to whatever the default branch's HEAD
-  is at that moment. Both are fast-moving pre-1.0 projects; the result is a large, unreviewed API
-  break with no changelog. Update deliberately, alone, in its own commit.
-- A first build fetches ~500 MB of Zed source and compiles ~800 crates. Budget tens of minutes
-  and several GB in `target/` (currently ~3.8 GB); do not assume a build is hung.
-- The pinned gpui-component checkout is the reference for every widget question:
-  `~/.cargo/git/checkouts/gpui-component-*/3c270ed/crates/ui/src`. It also carries the upstream
-  authors' own skills under `<checkout>/skills/`.
-- `block v0.1.6` emits a future-incompatibility warning on every build. It comes from a
-  transitive dep; ignore it.
+`gpui-kit` 1.0 is the only GPUI-family crate dodo names; it brings `gpui-component`, `gpui-base`
+and the official `gpui` 0.3.0 family (pinned exactly by the kit). The requirement is `"1.0"`, so
+**`cargo update` would take the newest 1.x**, and GPUI Kit ships GPUI upgrades — with GPUI API
+changes — in its minor releases. Update deliberately, alone, in its own commit, after reading the
+kit's release notes; `docs/gpui-kit-1.0-migration.md` is the last such audit. A first build
+compiles ~900 crates; budget tens of minutes and several GB in `target/`.
 
 ## Unit tests: `#[test]` resolves to gpui's macro, not std's
 

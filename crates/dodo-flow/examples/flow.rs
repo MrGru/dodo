@@ -988,9 +988,11 @@ impl Render for FlowWindow {
                         current,
                     )),
             )
-            .children(Root::render_dialog_layer(window, cx))
     }
 }
+
+// `App::open_window` returns a task since GPUI 0.3; this is what detaches it.
+use gpui_kit::TaskExt as _;
 
 fn main() {
     let nodes = env_count("DODO_FLOW_NODES", 400);
@@ -1012,7 +1014,7 @@ fn main() {
                 ..Default::default()
             };
 
-            cx.open_window(options, |window, cx| {
+            cx.open_window(options, move |window, cx| {
                 let view = cx.new(|cx| {
                     let flow = cx.new(|cx| {
                         let mut flow = FlowView::new_unpersisted(window, cx);
@@ -1071,6 +1073,6 @@ fn main() {
                 });
                 cx.new(|cx| Root::new(view, window, cx))
             })
-            .expect("failed to open window");
+            .detach_and_log_err(cx);
         });
 }

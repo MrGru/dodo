@@ -411,6 +411,30 @@ async fn drain(mut receiver: UnboundedReceiver<Signal>, cx: &mut gpui_kit::Async
 /// active window is the *key* window and is `None` whenever dodo is not
 /// frontmost — which, clicking a menu bar item, it usually is not.
 fn open_dodo(cx: &mut App) {
+    after_window(cx, |_| ());
+}
+
+/// Shows the window as [`open_dodo`] does, then runs `then` once it is on
+/// screen. A raised window is there at once; a rebuilt one is not, because
+/// GPUI 0.3 opens windows asynchronously — so `then` waits for it rather than
+/// looking for a window that does not exist yet.
+fn after_window(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
+    let opening = show_window(cx);
+    cx.spawn(async move |cx| {
+        if let Some(opening) = opening
+            && let Err(error) = opening.await
+        {
+            problem(&format!("could not reopen the window: {error}"));
+            return;
+        }
+        cx.update(then);
+    })
+    .detach();
+}
+
+/// The raise-or-rebuild half of [`open_dodo`]: `None` when a window was
+/// already there and has been raised, the opening task when it is rebuilt.
+fn show_window(cx: &mut App) -> Option<Task<gpui_kit::Result<()>>> {
     // A reopen is a fresh chance to notice a release published while dodo sat
     // in the tray: re-run the launch check so the title bar's Update button
     // appears without a restart. It reuses the updater's own check — no second
@@ -421,14 +445,12 @@ fn open_dodo(cx: &mut App) {
     cx.activate(true);
     if let Some(window) = cx.windows().first().cloned() {
         let _ = window.update(cx, |_, window, _| window.activate_window());
-        return;
+        return None;
     }
     // The user closed it and the process stayed. Rebuild through `main`'s own
     // path so the window comes back with its saved rectangle, its saved display
     // and the layout's minimum size — never `WindowOptions::default()`.
-    if let Err(error) = crate::open_main_window(cx) {
-        problem(&format!("could not reopen the window: {error}"));
-    }
+    Some(crate::open_main_window(cx))
 }
 
 /// Shows the window, then opens the Settings dialog inside it.
@@ -436,8 +458,11 @@ fn open_dodo(cx: &mut App) {
 /// The dialog is an in-window layer, not an OS window, so it needs a window to
 /// live in first — and after a close there may not be one.
 fn open_settings(cx: &mut App) {
-    open_dodo(cx);
+    after_window(cx, show_settings);
+}
 
+/// Opens the Settings dialog in the window [`open_settings`] has just shown.
+fn show_settings(cx: &mut App) {
     let Some(layout) = cx.try_global::<Tray>().and_then(|tray| tray.layout.clone()) else {
         // No pane published yet: the window is on screen, which is most of what
         // was asked for, and the user is one click from Settings themselves.

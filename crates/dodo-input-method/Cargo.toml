@@ -24,8 +24,8 @@ dodo-paths = { path = "../dodo-paths" }
 # under `models/` and the pure half of `services/` are gpui-free on purpose:
 # the Event Tap policy, the Windows key-state rebuild, the browser-rewrite
 # table and the live-switch rule are all tested with no `App` and no frame.
-# Keep the native listener and UI state in the GPUI Kit 0.6 type universe.
-gpui-kit = { package = "gpui-kit", version = "0.6", default-features = false, features = ["component"] }
+# Keep the native listener and UI state in the GPUI Kit 1.0 type universe.
+gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
 # The `Send + Sync` sender half that carries a language switch performed inside
 # an OS callback back to the state layer, and the `Stream` adaptor `lib.rs`
 # awaits the receiver with. A callback has no `App`, which is why the seam is a

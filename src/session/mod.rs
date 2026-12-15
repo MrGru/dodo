@@ -481,7 +481,7 @@ fn flush_on_quit(cx: &mut App) -> impl Future<Output = ()> + use<> {
 /// The default window dodo opens when nothing has been saved — and the size the
 /// restored one is measured against.
 pub fn default_window_bounds(cx: &App) -> WindowBounds {
-    WindowBounds::centered(size(px(900.), px(620.)), cx)
+    WindowBounds::centered(None, size(px(900.), px(620.)), cx)
 }
 
 #[cfg(test)]

@@ -93,16 +93,23 @@ struct ActivateSection(usize);
 /// window is up (the pane wraps everything, focused input included, which is
 /// why `Cmd`+2 switches sections mid-type as a browser's tab shortcut does).
 pub fn init(cx: &mut App) {
+    // Spelled out because GPUI 0.3's `KeyBinding::new` takes only `'static`
+    // keystrokes; a `format!` per digit no longer compiles.
+    const CMD: [&str; SECTION_SHORTCUTS] = [
+        "cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9",
+    ];
+    const CTRL: [&str; SECTION_SHORTCUTS] = [
+        "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9",
+    ];
     let mut bindings = Vec::with_capacity(SECTION_SHORTCUTS * 2);
-    for index in 0..SECTION_SHORTCUTS {
-        let digit = index + 1;
+    for (index, (cmd, ctrl)) in CMD.into_iter().zip(CTRL).enumerate() {
         bindings.push(KeyBinding::new(
-            &format!("cmd-{digit}"),
+            cmd,
             ActivateSection(index),
             Some(quick_nav::KEY_CONTEXT),
         ));
         bindings.push(KeyBinding::new(
-            &format!("ctrl-{digit}"),
+            ctrl,
             ActivateSection(index),
             Some(quick_nav::KEY_CONTEXT),
         ));
@@ -840,8 +847,13 @@ mod tests {
     fn init_binds_both_chords_for_every_shortcut_section() {
         let source = include_str!("layout.rs");
         let init = item_source(source, "pub fn init(cx: &mut App)");
-        assert!(init.contains("\"cmd-{digit}\""));
-        assert!(init.contains("\"ctrl-{digit}\""));
+        for digit in 1..=SECTION_SHORTCUTS {
+            assert!(init.contains(&format!("\"cmd-{digit}\"")), "no cmd-{digit}");
+            assert!(
+                init.contains(&format!("\"ctrl-{digit}\"")),
+                "no ctrl-{digit}"
+            );
+        }
         // Bound at the pane's own context, so they fire whenever the window is
         // up — including with an input focused, like a browser's tab shortcut.
         assert!(init.contains("quick_nav::KEY_CONTEXT"));

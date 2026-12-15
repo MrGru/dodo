@@ -44,6 +44,9 @@ impl Render for MermaidWindow {
     }
 }
 
+// `App::open_window` returns a task since GPUI 0.3; this is what detaches it.
+use gpui_kit::TaskExt as _;
+
 fn main() {
     gpui_kit::application()
         .with_assets(Assets)
@@ -63,6 +66,6 @@ fn main() {
                 });
                 cx.new(|cx| Root::new(view, window, cx))
             })
-            .expect("failed to open window");
+            .detach_and_log_err(cx);
         });
 }

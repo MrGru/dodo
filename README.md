@@ -173,7 +173,7 @@ Other platforms are built and package-verified by CI but may still have platform
 
 ## Build from Source
 
-Dodo requires Rust **1.90+** with Edition 2024 support (GPUI Kit 0.6).
+Dodo requires Rust **1.100+** with Edition 2024 support (GPUI Kit 1.0 on official GPUI 0.3, which uses the `drop_guard` library feature stabilised in 1.100).
 
 ```sh
 git clone https://github.com/MrGru/dodo.git

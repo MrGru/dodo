@@ -39,15 +39,17 @@ struct DockerWindow {
 }
 
 impl Render for DockerWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.docker.clone())
-            .children(Root::render_dialog_layer(window, cx))
     }
 }
+
+// `App::open_window` returns a task since GPUI 0.3; this is what detaches it.
+use gpui_kit::TaskExt as _;
 
 fn main() {
     gpui_kit::application()
@@ -71,6 +73,6 @@ fn main() {
                 });
                 cx.new(|cx| Root::new(view, window, cx))
             })
-            .expect("failed to open window");
+            .detach_and_log_err(cx);
         });
 }

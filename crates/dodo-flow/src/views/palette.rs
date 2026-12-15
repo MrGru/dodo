@@ -86,7 +86,7 @@ use gpui_kit::{
 use crate::{
     geometry::{Rect, Vec2},
     interaction::CanvasTool,
-    models::{Color, RenderQuality, RenderStyle, SketchStyle},
+    models::{Color, RenderStyle, SketchStyle},
     render::{
         painter::{build_path, from_hsla, to_hsla},
         plan::PathPaint,
@@ -111,12 +111,6 @@ const GLYPH_INSET: f32 = 7.0;
 
 /// The glyph's stroke width, in screen pixels.
 const GLYPH_STROKE: f32 = 1.5;
-
-/// The tolerance the glyphs are flattened at. Tighter than the canvas's
-/// balanced default because a 14 px glyph has no room to hide a facet, and it
-/// costs nothing: eight paths of a few dozen vertices, once per frame the
-/// palette is on screen.
-const GLYPH_QUALITY: RenderQuality = RenderQuality::PRECISE;
 
 /// **Everything the palette draws**, as one enum.
 ///
@@ -391,10 +385,10 @@ fn paint(glyph: Glyph, ink: Hsla) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds: Bounds<Pixels>, (), window, _| {
+            let scale_factor = window.scale_factor();
             for (outline, paint) in strokes(glyph, inset(bounds), color) {
-                if let Some(path) = build_path(&outline, paint, GLYPH_QUALITY.flattening_tolerance)
-                {
-                    window.paint_path(path, to_hsla(paint.color()));
+                if let Some(path) = build_path(&outline, paint, scale_factor) {
+                    window.paint_path(path.path(), to_hsla(paint.color()));
                 }
             }
         },
@@ -748,10 +742,8 @@ pub(super) fn chrome_vertex_bound() -> usize {
         .map(|tool| Glyph::Tool(*tool))
         .chain(Glyph::ACTIONS.iter().copied())
         .flat_map(|glyph| strokes(glyph, box_, Color::WHITE))
-        .filter_map(|(outline, paint)| {
-            build_path(&outline, paint, GLYPH_QUALITY.flattening_tolerance)
-        })
-        .map(|path| path.vertices.len())
+        .filter_map(|(outline, paint)| build_path(&outline, paint, 2.0))
+        .map(|path| path.units() as usize)
         .sum()
 }
 

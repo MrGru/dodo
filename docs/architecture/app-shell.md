@@ -7,8 +7,7 @@ side. Those aliases each carry a comment saying why that crate exists — read t
 page if the question is "why is this a crate".
 
 ```text
-src/main.rs        startup order, the crate aliases, the `paths` seam, app lifecycle
-src/app.rs         the root view and the dialog layer
+src/main.rs        startup order, the crate aliases, the `paths` seam, app lifecycle, the window
 src/layout.rs      the sidebar, the pane, the width rule, quick navigation's routing
 src/tools.rs       the tool table: one row per tool
 src/settings/      the Settings dialog

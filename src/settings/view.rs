@@ -218,8 +218,8 @@ impl Render for SettingsView {
                             // layout flow. Keeping the always-visible box out of
                             // the `deferred` overlay is what the gpui-kit 0.6
                             // migration needed — the overlay path stopped
-                            // painting it, so the box must not depend on it to
-                            // appear at rest.
+                            // painting it then, so the box does not depend on
+                            // it to appear at rest.
                             slot.child(search_box.size_full())
                         }
                     }),
@@ -228,7 +228,7 @@ impl Render for SettingsView {
                 div().flex_1().min_h_0().child(
                     Settings::new(SharedString::from(format!("dodo-settings-{}", self.nonce)))
                         .sidebar_width(SIDEBAR_WIDTH)
-                        .header_style(&StyleRefinement::default().hidden())
+                        .searchable(false)
                         .default_selected_index(SelectIndex {
                             page_ix: self.page_ix,
                             group_ix: None,

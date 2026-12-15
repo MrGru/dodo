@@ -36,19 +36,18 @@ the router below.
 
 These hold everywhere in dodo, whatever you are touching.
 
-- **`Cargo.lock` is the only pin on the four git dependencies**, and `cargo update` silently jumps
-  them to upstream HEAD. Never run it as a side effect of another task; only ever as its own
-  reviewed commit. An explicit `rev = "…"` pin was tried and **cannot** replace it — upstream
-  depends on itself through unpinned default-branch refs, and the three resulting cargo errors are
-  recorded in `docs/build-optimization.md`. Hence `--locked` on every cargo invocation.
+- **`Cargo.lock` is what pins the GPUI stack**, and `cargo update` silently moves it: `gpui-kit`
+  is required as `"1.0"`, so an update takes the newest 1.x — and GPUI Kit ships GPUI upgrades,
+  with GPUI API changes, in its minor releases. Never run it as a side effect of another task; only
+  ever as its own reviewed commit. Hence `--locked` on every cargo invocation.
 
-- **`gpui-pre-macos` is a vendored patch, not an upstream release.** dodo overrides that one GPUI
-  package via `[patch.crates-io]` with `patches/gpui-pre-macos/`; the only functional change vs
-  upstream is a `NSView::removeFromSuperview` call in `MacWindow::drop` that fixes the macOS
-  tray-reopen IOSurface memory leak (full rationale: commit `66e90e5`). A GPUI version bump can
-  silently drop or invalidate it, so on **any** bump: re-verify the leak stays fixed (three-cycle
-  same-PID `footprint` retest with a real window), re-apply the `removeFromSuperview` hunk onto the
-  new source if the bump drops it, and prefer upstreaming the fix so this local patch can be removed.
+- **The macOS tray-reopen IOSurface leak is fixed upstream, and a GPUI bump can bring it back.**
+  dodo carried a vendored `gpui-pre-macos` with a `removeFromSuperview` hunk in `MacWindow::drop`
+  for it (commit `66e90e5`); official `gpui_platform_macos` 0.3.0 releases the window's surfaces
+  on its own, so GPUI Kit 1.0 removed the patch (`docs/gpui-kit-1.0-migration.md` has the
+  numbers). On **any** GPUI bump, re-run `repro/`'s three-cycle same-PID `footprint` retest with a
+  real window; if the staircase returns, vendor the macOS platform crate through
+  `[patch.crates-io]` and re-apply that hunk before landing the bump.
 
 - **Every string a user reads goes through `dodo-i18n`**, never a bare literal in view code. Load
   `dodo-i18n-text` before writing or changing one; two `cargo test` guards enforce it, and a
@@ -84,9 +83,9 @@ These hold everywhere in dodo, whatever you are touching.
   non-conforming subject fails CI and would otherwise be dropped from the changelog.
 
 - **The pinned `gpui-component` source is the reference for every widget question**, at
-  `~/.cargo/git/checkouts/gpui-component-*/<rev>/crates/ui/src` (rev from `Cargo.lock`). Its
-  `<checkout>/skills/` directory holds the upstream authors' own guidance, which is excellent on
-  GPUI fundamentals and stale in a few places — `gpui-component-recipes` records which.
+  `~/.cargo/registry/src/*/gpui-component-<version>/src`, with the unstyled primitives in
+  `gpui-base-<version>/src` (versions from `Cargo.lock`); `gpui-component-recipes` records what
+  is not obvious from it.
 
 ## Router
 

@@ -103,10 +103,10 @@ The conventions:
   owns. `examples/` rather than `[[bin]]` so nothing a shipped build compiles can reach it, and
   every launcher-only dependency is a `[dev-dependency]`, so `cargo tree -p dodo --edges
   normal,build` is byte-identical before and after. The launcher invents nothing: no arguments, no
-  fixtures, no second copy of a setting. Two pieces of `src/app.rs` are genuinely required and are
-  the whole file — `Root` plus `Root::render_dialog_layer` under it, or the crate's dialogs open in
-  state and never paint, and an asset source, or every `icons/<name>.svg` resolves to nothing. Keep
-  it to a screenful. README's "Running one feature on its own" has the exact commands.
+  fixtures, no second copy of a setting. Two pieces of `src/main.rs`'s window wiring are genuinely
+  required — a `Root`, which hosts the dialogs (without it the crate's dialogs open in state and
+  never paint), and an asset source, or every `icons/<name>.svg` resolves to nothing. Keep it to a
+  screenful. README's "Running one feature on its own" has the exact commands.
 
 ### The nine, and what each one proved
 

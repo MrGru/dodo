@@ -12,12 +12,13 @@
 //!   pane-relative screen pixels, matching [`crate::geometry::Viewport`]'s
 //!   convention, so the canvas does not have to know where the sidebar put it.
 //!   This painter adds the element's origin as the last step before painting.
-//! - **The true vertex count.** `PathBuilder::build_path` pushes three vertices
-//!   per triangle, so `path.vertices.len()` is exactly the number that is
-//!   uploaded — 104 bytes each, against a 256 MiB instance buffer. That is the
-//!   number [`crate::budgets`] is written about and the number the sink
-//!   returns. The plan uses estimates to choose what to draw, and this painter
-//!   separately caps the actual tessellated vertices before submitting paths.
+//! - **The true upload size.** GPUI 0.3 bins a path's curves into tiles and
+//!   uploads one paint record, the tiles and each tile's curve list, against a
+//!   256 MiB instance buffer. `upload_units` counts exactly those records, in
+//!   104-byte units — the unit [`crate::budgets`] is written about and the
+//!   number the sink returns. The plan uses estimates to choose what to draw,
+//!   and this painter separately caps the measured units before submitting
+//!   paths.
 //!
 //! # §9's text wraps, and where it wraps is decided elsewhere
 //!
@@ -53,9 +54,10 @@
 use std::sync::Arc;
 
 use gpui_kit::{
-    AnyElement, App, Background, BorderStyle, Bounds, Corners, Edges, FillOptions, Font, Hsla,
-    Path, PathBuilder, PathStyle, Pixels, Point, Rgba, StrokeOptions, TextAlign, TextRun, Window,
-    WrappedLine, point, px,
+    AnyElement, App, Background, BorderStyle, Bounds, ContentMask, Corners, Edges, FillOptions,
+    Font, Hsla, PaintedPath, Path, PathBuilder, PathCurve, PathPaint as GpuiPathPaint, PathStyle,
+    PathTile, Pixels, Point, Rgba, StrokeOptions, TextAlign, TextRun, Window, WrappedLine, point,
+    px,
 };
 
 use crate::{
@@ -71,46 +73,69 @@ use crate::{
     },
 };
 
-/// **The half of §23's geometry cache that has to know what a path is.**
+/// **A built GPUI path, and what painting it uploads.**
 ///
-/// Phase 0 §1.6 is what makes this three lines rather than a research project:
-/// `Path<Pixels>` has a **public** `vertices: Vec<PathVertex<P>>` and a public
-/// `bounds`, and `PathVertex` has a public `xy_position`. The private `start` /
-/// `current` / `contour_count` fields are only used by `Path`'s own builder
-/// methods and never by rendering, so a built path can be moved in place and
-/// painted, exactly.
+/// GPUI 0.3 no longer tessellates. A [`Path`] is an opaque list of monotone
+/// quadratic curves, and `Window::paint_path` bins those curves into tiles on
+/// every paint; the GPU computes coverage per pixel from the tiles. There is no
+/// vertex buffer left to count or to move, so this is what §23's cache holds
+/// instead of `Path<Pixels>`:
 ///
-/// `PathBuilder::transform` / `translate` / `scale` do **not** help: they apply
-/// to the *source* path before `build()` tessellates, so they always
-/// re-tessellate. Mutating the vertex buffer is the only way to reuse a
-/// tessellation, and it works — a path built at A and translated by d has the
-/// same vertex count as one rebuilt at A+d, with a maximum deviation of
-/// 0.000122 px.
-impl CachedGeometry for Path<Pixels> {
+/// - **the window-space outline it was built from**, because a built path can
+///   no longer be translated in place. A reposition maps the outline and
+///   rebuilds the curves — outline to curves is a linear pass with no
+///   triangulation, which is what the old in-place vertex move existed to
+///   avoid;
+/// - **its cost in budget units**, measured exactly rather than estimated:
+///   `upload_units` runs GPUI's own binning and counts the paint, curve and
+///   tile records it would upload. It is measured again on every reposition:
+///   the grid is anchored at the path's bounds, but how neighbouring cells
+///   merge into tiles still depends on sub-pixel alignment, so a pan can move
+///   the count by a few units either way, and a guard spends exact numbers.
+#[derive(Clone)]
+pub struct BuiltPath {
+    path: Path,
+    outline: Outline,
+    paint: PathPaint,
+    scale_factor: f32,
+    units: u32,
+}
+
+impl BuiltPath {
+    /// What painting this uploads, in [`budgets::METAL_BYTES_PER_UPLOADED_VERTEX`]
+    /// units — the number [`crate::budgets`] is written about.
+    pub fn units(&self) -> u32 {
+        self.units
+    }
+
+    /// The GPUI path, for `paint_path`, which consumes its argument. Cheap: the
+    /// curves are behind an `Arc`.
+    pub fn path(&self) -> Path {
+        self.path.clone()
+    }
+}
+
+impl CachedGeometry for BuiltPath {
     fn vertex_count(&self) -> u32 {
-        self.vertices.len() as u32
+        self.units
     }
 
     fn transform(&mut self, scale: f32, offset: Vec2) {
-        for vertex in self.vertices.iter_mut() {
-            vertex.xy_position = point(
-                px(vertex.xy_position.x.as_f32() * scale + offset.x),
-                px(vertex.xy_position.y.as_f32() * scale + offset.y),
-            );
+        let mut moved = Outline::with_capacity(self.outline.commands().len());
+        let map = |p: Vec2| p * scale + offset;
+        for command in self.outline.commands() {
+            match *command {
+                SubpathCommand::MoveTo(p) => moved.move_to(map(p)),
+                SubpathCommand::LineTo(p) => moved.line_to(map(p)),
+                SubpathCommand::CubicTo { c1, c2, to } => moved.cubic_to(map(c1), map(c2), map(to)),
+                SubpathCommand::Close => moved.close(),
+            };
         }
-
-        // The bounds are what the renderer clips against, so they move with the
-        // vertices or a translated path is rejected at the edge of the pane.
-        self.bounds = Bounds {
-            origin: point(
-                px(self.bounds.origin.x.as_f32() * scale + offset.x),
-                px(self.bounds.origin.y.as_f32() * scale + offset.y),
-            ),
-            size: gpui_kit::size(
-                px(self.bounds.size.width.as_f32() * scale),
-                px(self.bounds.size.height.as_f32() * scale),
-            ),
-        };
+        self.outline = moved;
+        if let Some(path) = gpui_path(&self.outline, self.paint) {
+            self.units = upload_units(&path, self.scale_factor);
+            self.path = path;
+        }
     }
 }
 
@@ -158,33 +183,50 @@ pub fn from_hsla(color: Hsla) -> Color {
     Color::rgba(rgba.r, rgba.g, rgba.b, rgba.a)
 }
 
-/// Turns an [`Outline`] into a built GPUI [`Path`], at the given tolerance.
+/// Turns a window-space [`Outline`] into a [`BuiltPath`], measured for a
+/// display at `scale_factor`.
 ///
-/// Returns `None` for an outline lyon refuses or one that tessellates to
-/// nothing — a zero-area shape, a stroke of width zero. Both are ordinary
-/// states (a shape being dragged out from a single click starts at zero size),
-/// so neither is an error.
+/// Returns `None` for an outline GPUI refuses or one that bins to nothing — a
+/// zero-area shape, a stroke of width zero. Both are ordinary states (a shape
+/// being dragged out from a single click starts at zero size), so neither is an
+/// error.
 ///
-/// Public because Phase 4's geometry cache needs exactly this and must not
-/// grow a second copy of it: the cache stores what this returns, translates its
-/// vertex buffer for pan, and rebuilds only when the outline or the tolerance
-/// changes.
-pub fn build_path(outline: &Outline, paint: PathPaint, tolerance: f32) -> Option<Path<Pixels>> {
+/// There is no tolerance argument any more: GPUI 0.3 flattens cubics to
+/// quadratics at its own fixed 0.25 px and fills them analytically, so
+/// [`RenderQuality::flattening_tolerance`](crate::models::RenderQuality) still
+/// prices a path in [`Outline::estimated_vertices`] and still keys the cache,
+/// but no longer changes what GPUI builds.
+///
+/// Public because §23's geometry cache needs exactly this and must not grow a
+/// second copy of it.
+pub fn build_path(outline: &Outline, paint: PathPaint, scale_factor: f32) -> Option<BuiltPath> {
+    let path = gpui_path(outline, paint)?;
+    let units = upload_units(&path, scale_factor);
+    (units > 0).then(|| BuiltPath {
+        path,
+        outline: outline.clone(),
+        paint,
+        scale_factor,
+        units,
+    })
+}
+
+/// The GPUI half of [`build_path`]: the outline as GPUI curves.
+fn gpui_path(outline: &Outline, paint: PathPaint) -> Option<Path> {
     if outline.is_empty() {
         return None;
     }
 
     let style = match paint {
-        PathPaint::Fill(_) => PathStyle::Fill(FillOptions::default().with_tolerance(tolerance)),
+        PathPaint::Fill(_) => PathStyle::Fill(FillOptions::default()),
         PathPaint::Stroke { width, .. } | PathPaint::DashedStroke { width, .. } => {
             if width <= 0.0 {
                 return None;
             }
-            PathStyle::Stroke(
-                StrokeOptions::default()
-                    .with_line_width(width)
-                    .with_tolerance(tolerance),
-            )
+            PathStyle::Stroke(StrokeOptions {
+                line_width: width,
+                ..StrokeOptions::default()
+            })
         }
     };
 
@@ -205,13 +247,41 @@ pub fn build_path(outline: &Outline, paint: PathPaint, tolerance: f32) -> Option
         }
     }
 
-    match builder.build() {
-        Ok(path) if !path.vertices.is_empty() => Some(path),
-        // A tessellation failure is a shape GPUI would have dropped anyway.
-        // Painting nothing is the same outcome without the panic, and dodo
-        // installs no logger for a warning to reach.
-        _ => None,
+    // A build failure (a non-finite point) is a shape GPUI would have dropped
+    // anyway. Painting nothing is the same outcome without the panic, and dodo
+    // installs no logger for a warning to reach.
+    builder.build().ok()
+}
+
+/// **What painting `path` uploads, in budget units** — GPUI's own binning,
+/// run once, counted record by record.
+///
+/// `Window::paint_path` builds exactly this [`PaintedPath`] and appends exactly
+/// these records to the frame's instance buffer, so the count is the upload,
+/// not a model of it. It is taken against an unbounded content mask, so it is
+/// the whole path's cost: the real paint clips to the pane and uploads no more.
+pub(crate) fn upload_units(path: &Path, scale_factor: f32) -> u32 {
+    let unbounded = ContentMask {
+        bounds: Bounds {
+            origin: point(px(-1.0e7), px(-1.0e7)),
+            size: gpui_kit::size(px(2.0e7), px(2.0e7)),
+        },
+    };
+    let painted = PaintedPath::new(
+        path.clone(),
+        scale_factor,
+        unbounded,
+        Background::from(Hsla::default()),
+    );
+    let (mut paints, mut curves, mut tiles) = (Vec::new(), Vec::new(), Vec::new());
+    painted.append_to(&mut paints, &mut curves, &mut tiles);
+    if tiles.is_empty() {
+        return 0;
     }
+    let bytes = paints.len() * std::mem::size_of::<GpuiPathPaint>()
+        + curves.len() * std::mem::size_of::<PathCurve>()
+        + tiles.len() * std::mem::size_of::<PathTile>();
+    bytes.div_ceil(budgets::METAL_BYTES_PER_UPLOADED_VERTEX as usize) as u32
 }
 
 /// **One label, shaped and wrapped** — what §23's text cache holds after
@@ -288,7 +358,7 @@ pub struct WindowPainter<'a> {
     /// §23's tessellation cache. **Keyed in window space** — the anchor below
     /// folds the element's origin in — so a pane that moves is just another
     /// translation and nothing has to be rebuilt for it.
-    geometry: &'a mut GeometryCache<Path<Pixels>>,
+    geometry: &'a mut GeometryCache<BuiltPath>,
     text: &'a mut TextCache,
     fonts: FontSet,
     /// §10's prepainted pictures, one per visible image element. Empty on a
@@ -357,7 +427,7 @@ impl<'a> WindowPainter<'a> {
         window: &'a mut Window,
         cx: &'a mut App,
         bounds: Bounds<Pixels>,
-        geometry: &'a mut GeometryCache<Path<Pixels>>,
+        geometry: &'a mut GeometryCache<BuiltPath>,
         text: &'a mut TextCache,
     ) -> WindowPainter<'a> {
         let fonts = FontSet::uniform(window.text_style().font());
@@ -370,7 +440,7 @@ impl<'a> WindowPainter<'a> {
         window: &'a mut Window,
         cx: &'a mut App,
         bounds: Bounds<Pixels>,
-        geometry: &'a mut GeometryCache<Path<Pixels>>,
+        geometry: &'a mut GeometryCache<BuiltPath>,
         text: &'a mut TextCache,
         fonts: FontSet,
     ) -> WindowPainter<'a> {
@@ -433,7 +503,7 @@ impl<'a> WindowPainter<'a> {
     }
 }
 
-// Estimates choose LOD, but only tessellation knows the actual upload size.
+// Estimates choose LOD, but only GPUI's binning knows the actual upload size.
 pub(crate) fn reserve_vertices(remaining: &mut usize, vertices: usize) -> bool {
     if vertices > *remaining {
         return false;
@@ -488,10 +558,9 @@ impl PrimitiveSink for WindowPainter<'_> {
     ///
     /// The cache is asked first; a hit comes back already repositioned for this
     /// frame's camera. `paint_path` consumes its argument, so the cached path is
-    /// cloned into it — Phase 0 §3 correction 13: that clone is the floor and
-    /// there is no borrow-based alternative without patching gpui. It is still
-    /// far cheaper than re-tessellating: 1.29 µs to clone against ~5.2 µs to
-    /// rebuild a 300-vertex path.
+    /// cloned into it — under GPUI 0.3 that clone is an `Arc` bump on the
+    /// curves, and the binning `paint_path` then does is GPUI's, every frame,
+    /// cached or not.
     ///
     /// A path with no key — an overlay — skips the cache entirely, because §23
     /// says not to cache what changes every frame.
@@ -503,33 +572,34 @@ impl PrimitiveSink for WindowPainter<'_> {
         let background = to_background(path.paint.color());
 
         if let Some(cached) = path.key.and_then(|key| self.geometry.get(&key)) {
-            if !reserve_vertices(&mut self.remaining_vertices, cached.vertices.len()) {
+            let units = cached.units();
+            if !reserve_vertices(&mut self.remaining_vertices, units as usize) {
                 return 0;
             }
-            let built = cached.clone();
-            let vertices = built.vertices.len() as u32;
+            let built = cached.path();
             self.window.paint_path(built, background);
-            return vertices;
+            return units;
         }
 
-        // Translated into window space *before* tessellation, so the built path
+        // Translated into window space *before* it is built, so the built path
         // is the one the cache holds and no second transform is applied on the
         // way to the GPU.
         let outline = self.window_outline(&path.outline);
-        let Some(built) = build_path(&outline, path.paint, path.quality.flattening_tolerance)
-        else {
+        let scale_factor = self.window.scale_factor();
+        let Some(built) = build_path(&outline, path.paint, scale_factor) else {
             return 0;
         };
 
-        if !reserve_vertices(&mut self.remaining_vertices, built.vertices.len()) {
+        let units = built.units();
+        if !reserve_vertices(&mut self.remaining_vertices, units as usize) {
             return 0;
         }
-        let vertices = built.vertices.len() as u32;
+        let gpui_path = built.path();
         if let Some(key) = path.key {
-            self.geometry.insert(key, built.clone());
+            self.geometry.insert(key, built);
         }
-        self.window.paint_path(built, background);
-        vertices
+        self.window.paint_path(gpui_path, background);
+        units
     }
 
     /// **Paints one label, through the engine's own text cache** (§9), wrapped
@@ -689,7 +759,10 @@ fn shape_wrapped(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{models::RenderQuality, render::shapes};
+    use crate::{
+        models::RenderQuality,
+        render::{plan::DashSpec, shapes},
+    };
 
     /// Every shape this phase draws, filled and stroked, across the tolerance
     /// range. Tessellation needs lyon but not a window, so this runs as an
@@ -702,6 +775,26 @@ mod tests {
             ("ellipse", shapes::ellipse(rect)),
             ("diamond", shapes::diamond(rect)),
             ("triangle", shapes::triangle(rect)),
+            (
+                "long diagonal",
+                shapes::line_between(Vec2::ZERO, Vec2::new(1500.0, 1100.0)),
+            ),
+        ]
+    }
+
+    /// Shapes far larger than a node at working zoom — a canvas zoomed in on
+    /// one element. Covered by the upper-bound test, not by the looseness test,
+    /// because an axis-aligned fill's edge tiles merge and its real upload stops
+    /// growing with size while the estimate's length term does not.
+    fn zoomed_shapes() -> Vec<(&'static str, Outline)> {
+        let big = Rect::new(Vec2::ZERO, Vec2::new(2000.0, 1000.0));
+        vec![
+            ("big rectangle", shapes::rectangle(big)),
+            ("big ellipse", shapes::ellipse(big)),
+            (
+                "big rounded rectangle",
+                shapes::rounded_rectangle(big, 64.0),
+            ),
         ]
     }
 
@@ -711,9 +804,9 @@ mod tests {
         use dodo_paths::HostOs;
 
         let outline = shapes::ellipse(Rect::new(Vec2::ZERO, Vec2::new(160.0, 90.0)));
-        let built = build_path(&outline, PathPaint::Fill(Color::WHITE), 0.1).unwrap();
-        let vertices = built.vertices.len();
-        assert!(vertices > 0);
+        let built = build_path(&outline, PathPaint::Fill(Color::WHITE), 2.0).unwrap();
+        let units = built.units() as usize;
+        assert!(units > 0);
         for host in [HostOs::MacOs, HostOs::Windows, HostOs::Unix] {
             let budget = for_host(host);
             let ceiling = budget
@@ -723,87 +816,58 @@ mod tests {
             let mut remaining = ceiling;
             assert!(!reserve_vertices(&mut remaining, ceiling + 1));
             let mut drawn = 0;
-            for _ in 0..=ceiling / vertices {
-                if reserve_vertices(&mut remaining, vertices) {
-                    drawn += vertices;
+            for _ in 0..=ceiling / units {
+                if reserve_vertices(&mut remaining, units) {
+                    drawn += units;
                 }
             }
             assert!(drawn > 0 && drawn <= ceiling, "{host:?}: {drawn}");
-            assert!(drawn + vertices > ceiling);
+            assert!(drawn + units > ceiling);
             assert!(drawn < budget.hard_path_vertex_ceiling as usize);
         }
     }
 
-    #[test]
-    fn intersecting_fill_can_exceed_its_estimate() {
-        let mut outline = Outline::new();
-        for i in 0..101 {
-            let angle = ((i * 50) % 101) as f32 * std::f32::consts::TAU / 101.0;
-            let point = Vec2::new(100.0 + angle.cos() * 90.0, 100.0 + angle.sin() * 90.0);
-            if i == 0 {
-                outline.move_to(point);
-            } else {
-                outline.line_to(point);
-            }
-        }
-        outline.close();
-        let paint = PathPaint::Fill(Color::WHITE);
-        let quality = RenderQuality::BALANCED;
-        let estimated = outline.estimated_vertices(paint, quality);
-        let actual = build_path(&outline, paint, quality.flattening_tolerance)
-            .unwrap()
-            .vertices
-            .len();
-        assert!(actual > estimated as usize, "{actual} vs {estimated}");
-        for host in [
-            dodo_paths::HostOs::MacOs,
-            dodo_paths::HostOs::Windows,
-            dodo_paths::HostOs::Unix,
-        ] {
-            let budget = budgets::for_host(host);
-            let ceiling = budget
-                .safe_path_vertex_ceiling
-                .saturating_sub(budgets::CHROME_PATH_VERTEX_RESERVE)
-                as usize;
-            let mut remaining = ceiling;
-            let mut painted = 0;
-            while reserve_vertices(&mut remaining, actual) {
-                painted += actual;
-            }
-            assert!(painted > 0 && painted <= ceiling);
-            assert!(painted + actual > ceiling);
-        }
-    }
+    /// The scales the canvas is drawn at: a standard display and a Retina one.
+    /// Binning happens in device pixels, so the same outline costs more at 2×.
+    const SCALES: [f32; 2] = [1.0, 2.0];
 
-    /// The estimate is conservative for the ordinary shapes on the canvas.
-    /// Intersecting outlines can exceed it, so the painter also counts actual
-    /// vertices before submitting a path.
+    /// The estimate is conservative for the ordinary shapes on the canvas, at
+    /// every tolerance rung and both display scales. The painter still caps the
+    /// measured units before submitting a path, because a shape outside this
+    /// list is not covered by this test.
     #[test]
-    fn the_estimate_is_an_upper_bound_on_every_real_tessellation() {
+    fn the_estimate_is_an_upper_bound_on_every_real_upload() {
         for quality in [
             RenderQuality::PRECISE,
             RenderQuality::BALANCED,
             RenderQuality::DRAFT,
         ] {
-            for (name, outline) in each_shape() {
+            for (name, outline) in each_shape().into_iter().chain(zoomed_shapes()) {
                 for paint in [
                     PathPaint::Fill(Color::WHITE),
                     PathPaint::Stroke {
                         color: Color::WHITE,
                         width: 2.0,
                     },
+                    PathPaint::DashedStroke {
+                        color: Color::WHITE,
+                        width: 2.0,
+                        dash: DashSpec::new(8.0, 4.0),
+                    },
                 ] {
-                    let estimated = outline.estimated_vertices(paint, quality);
-                    let actual = build_path(&outline, paint, quality.flattening_tolerance)
-                        .map(|path| path.vertices.len() as u32)
-                        .unwrap_or(0);
+                    for scale in SCALES {
+                        let estimated = outline.estimated_vertices(paint, quality);
+                        let actual = build_path(&outline, paint, scale)
+                            .map(|path| path.units())
+                            .unwrap_or(0);
 
-                    assert!(
-                        estimated >= actual,
-                        "{name} {paint:?} at tolerance {} under-estimated: \
-                         {estimated} < {actual} actual vertices",
-                        quality.flattening_tolerance
-                    );
+                        assert!(
+                            estimated >= actual,
+                            "{name} {paint:?} at tolerance {} and {scale}× under-estimated: \
+                             {estimated} < {actual} actual units",
+                            quality.flattening_tolerance
+                        );
+                    }
                 }
             }
         }
@@ -817,8 +881,8 @@ mod tests {
             let paint = PathPaint::Fill(Color::WHITE);
             let quality = RenderQuality::BALANCED;
             let estimated = outline.estimated_vertices(paint, quality);
-            let actual = build_path(&outline, paint, quality.flattening_tolerance)
-                .map(|path| path.vertices.len() as u32)
+            let actual = build_path(&outline, paint, 1.0)
+                .map(|path| path.units())
                 .unwrap_or(0);
 
             assert!(
@@ -828,58 +892,13 @@ mod tests {
         }
     }
 
-    /// Phase 0's cost ordering, re-measured against real tessellations rather
-    /// than taken on trust: an ellipse is several times a diamond, which is why
-    /// LOD must degrade ellipses to quads before it touches polygons.
-    #[test]
-    fn an_ellipse_really_does_cost_several_times_a_diamond() {
-        let tolerance = RenderQuality::BALANCED.flattening_tolerance;
-        let rect = Rect::new(Vec2::ZERO, Vec2::new(160.0, 90.0));
-        let paint = PathPaint::Fill(Color::WHITE);
-
-        let ellipse = build_path(&shapes::ellipse(rect), paint, tolerance)
-            .unwrap()
-            .vertices
-            .len();
-        let diamond = build_path(&shapes::diamond(rect), paint, tolerance)
-            .unwrap()
-            .vertices
-            .len();
-
-        assert!(
-            ellipse > diamond * 2,
-            "ellipse {ellipse} vertices vs diamond {diamond}"
-        );
-    }
-
-    /// The tolerance knob has to actually buy vertices, or
-    /// [`RenderQuality`] is decoration and the 2× budget multiplier Phase 0
-    /// measured does not exist.
-    #[test]
-    fn a_looser_tolerance_really_produces_fewer_vertices() {
-        let rect = Rect::new(Vec2::ZERO, Vec2::new(400.0, 400.0));
-        let paint = PathPaint::Fill(Color::WHITE);
-        let outline = shapes::ellipse(rect);
-
-        let precise = build_path(&outline, paint, RenderQuality::PRECISE.flattening_tolerance)
-            .unwrap()
-            .vertices
-            .len();
-        let draft = build_path(&outline, paint, RenderQuality::DRAFT.flattening_tolerance)
-            .unwrap()
-            .vertices
-            .len();
-
-        assert!(precise > draft, "precise {precise} vs draft {draft}");
-    }
-
     /// `build_path` returns `None` rather than panicking on the shapes a user
     /// produces mid-gesture.
     #[test]
     fn degenerate_input_declines_instead_of_failing() {
         let zero = Rect::new(Vec2::splat(10.0), Vec2::ZERO);
 
-        assert!(build_path(&Outline::new(), PathPaint::Fill(Color::WHITE), 0.25).is_none());
+        assert!(build_path(&Outline::new(), PathPaint::Fill(Color::WHITE), 1.0).is_none());
         assert!(
             build_path(
                 &shapes::rectangle(zero),
@@ -887,35 +906,52 @@ mod tests {
                     color: Color::WHITE,
                     width: 0.0
                 },
-                0.25
+                1.0
             )
             .is_none(),
             "a zero-width stroke has no geometry"
         );
         assert!(
-            build_path(
-                &shapes::rectangle(zero),
-                PathPaint::Fill(Color::WHITE),
-                0.25
-            )
-            .is_none(),
-            "a zero-area fill tessellates to nothing"
+            build_path(&shapes::rectangle(zero), PathPaint::Fill(Color::WHITE), 1.0).is_none(),
+            "a zero-area fill bins to nothing"
         );
     }
 
-    /// The claim the whole accounting model rests on: `Path::vertices` holds
-    /// three entries per triangle, so its length is what gets uploaded.
+    /// A repositioned cache entry spends what the moved path really uploads,
+    /// not what it uploaded where it was built — a pan alone moves the count
+    /// (a 160×90 rounded rectangle, stroked, measured 35 and then 33 units).
     #[test]
-    fn a_built_paths_vertex_count_is_a_multiple_of_three() {
+    fn a_repositioned_path_is_measured_where_it_now_is() {
         for (name, outline) in each_shape() {
-            let path = build_path(&outline, PathPaint::Fill(Color::WHITE), 0.25)
-                .unwrap_or_else(|| panic!("{name} built nothing"));
-            assert_eq!(
-                path.vertices.len() % 3,
-                0,
-                "{name} produced {} vertices",
-                path.vertices.len()
-            );
+            for scale in SCALES {
+                let paint = PathPaint::Stroke {
+                    color: Color::WHITE,
+                    width: 2.0,
+                };
+                let mut built = build_path(&outline, paint, scale)
+                    .unwrap_or_else(|| panic!("{name} built nothing"));
+                let before = built.units();
+
+                built.transform(1.0, Vec2::new(311.0, -47.0));
+                let panned = upload_units(&built.path(), scale);
+                assert_eq!(
+                    built.units(),
+                    panned,
+                    "{name} at {scale}×: stale after a pan"
+                );
+                assert!(
+                    panned.abs_diff(before) <= before / 4,
+                    "{name}: {before} → {panned}"
+                );
+
+                built.transform(3.0, Vec2::ZERO);
+                let rescaled = upload_units(&built.path(), scale);
+                assert_eq!(
+                    built.units(),
+                    rescaled,
+                    "{name} at {scale}×: stale after a rescale"
+                );
+            }
         }
     }
 

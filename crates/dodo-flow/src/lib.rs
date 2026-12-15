@@ -1570,7 +1570,7 @@
 //! contexts rather than one for a reason worth keeping:
 //!
 //! **GPUI scores a binding by the depth at which its predicate matches the
-//! context stack, and `gpui-component`'s `Input` binds `secondary-enter`
+//! context stack, and `gpui-component`'s `Input` binds `Cmd`/`Ctrl`+`Enter`
 //! itself** — to insert a line break. The `Input` context is one node deeper
 //! than the wrapper's `FlowTyping`, so `FlowTyping` alone always loses. Naming
 //! both (`FlowTyping > Input`) ties on depth, and GPUI breaks a depth tie by
