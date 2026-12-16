@@ -16,9 +16,11 @@ description: Install a Rust toolchain and restore the cargo registry, git and ta
 
 inputs:
   toolchain:
-    description: Toolchain to install (stable, 1.85.0, nightly, ...).
+    description: >
+      Toolchain to install. Empty means the channel pinned in
+      rust-toolchain.toml, which is what cargo uses regardless of this input.
     required: false
-    default: stable
+    default: ""
   components:
     description: Space- or comma-separated rustup components, e.g. "clippy rustfmt".
     required: false
@@ -44,10 +46,28 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Install Rust ${{ inputs.toolchain }}
+    # Components and targets are installed per toolchain, so they have to go
+    # on the one rust-toolchain.toml makes cargo switch to, not on `stable`.
+    - name: Resolve toolchain
+      id: toolchain
+      shell: bash
+      env:
+        REQUESTED: ${{ inputs.toolchain }}
+      run: |
+        channel="$REQUESTED"
+        if [ -z "$channel" ]; then
+          channel=$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+        fi
+        if [ -z "$channel" ]; then
+          echo "::error::no channel found in rust-toolchain.toml"
+          exit 1
+        fi
+        echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+    - name: Install Rust ${{ steps.toolchain.outputs.channel }}
       uses: dtolnay/rust-toolchain@master
       with:
-        toolchain: ${{ inputs.toolchain }}
+        toolchain: ${{ steps.toolchain.outputs.channel }}
         components: ${{ inputs.components }}
         targets: ${{ inputs.targets }}
 
