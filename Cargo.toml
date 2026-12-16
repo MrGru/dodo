@@ -431,8 +431,11 @@ debug = "full"
 split-debuginfo = "packed"
 strip = "none"
 
-# Backport https://github.com/AccessKit/accesskit/pull/835 to 0.26.3.
+# Backport https://github.com/AccessKit/accesskit/pull/835 to 0.26.3: without it,
+# closing a window after typing aborts dodo on macOS (NSRangeException).
 # GPUI 0.3.0 exchanges AccessKit 0.24 types and cannot use the 0.27 adapter.
+# Retire it once a gpui_platform_macos release admits accesskit_macos >= 0.27.2;
+# docs/macos-accesskit.md has the check and the retest that must pass first.
 # Keep repro/Cargo.toml in sync when retiring this override.
 [patch.crates-io]
 accesskit_macos = { path = "patches/accesskit_macos" }

@@ -45,7 +45,8 @@ These hold everywhere in dodo, whatever you are touching.
   dodo carried a vendored `gpui-pre-macos` with a `removeFromSuperview` hunk in `MacWindow::drop`
   for it (commit `66e90e5`); official `gpui_platform_macos` 0.3.0 releases the window's surfaces
   on its own, so GPUI Kit 1.0 removed the patch (`docs/gpui-kit-1.0-migration.md` has the
-  numbers). On **any** GPUI bump, re-run `repro/`'s three-cycle same-PID `footprint` retest with a
+  numbers) — but it does so by dropping an `accesskit_macos` 0.26 adapter that crashes AppKit on
+  close, so dodo vendors that crate instead (`docs/macos-accesskit.md`). On **any** GPUI bump, re-run `repro/`'s three-cycle same-PID `footprint` retest with a
   real window; if the staircase returns, vendor the macOS platform crate through
   `[patch.crates-io]` and re-apply that hunk before landing the bump.
 
