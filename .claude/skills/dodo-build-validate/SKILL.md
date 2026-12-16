@@ -8,7 +8,10 @@ description: How to build, test and actually verify a change in dodo - the editi
 `edition = "2024"` in `Cargo.toml` and `.rustfmt.toml`, and official GPUI 0.3 (under GPUI Kit
 1.0) uses `std`'s `drop_guard`, so Rust **1.100 or newer** — an older `rustc` fails inside `gpui`
 with `E0658 use of unstable library feature drop_guard`. There is no `rust-toolchain.toml`;
-whatever `rustc` is on PATH is used. macOS is the only platform exercised so far.
+whatever `rustc` is on PATH is used. macOS is the only platform exercised so far. On macOS, 1.100
+strips a release binary with the toolchain's own `rust-objcopy`, which needs the `llvm-tools`
+component (`rustup component add llvm-tools`): without it cargo prints `stripping debug info with
+rust-objcopy failed` as a *warning* and the binary is left unstripped.
 
 ## The GPUI stack comes from crates.io, pinned by `Cargo.lock`
 
