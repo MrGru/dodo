@@ -168,7 +168,8 @@ Left out, because each adds behaviour dodo does not have today:
 
 ## Verification
 
-All on macOS arm64 (Apple Silicon), Rust 1.100.0, with `--locked`.
+On macOS arm64 (Apple Silicon), Rust 1.100.0, `--locked`, rerun from a cold target directory on
+the final commit.
 
 | Check | Result |
 |---|---|
@@ -177,21 +178,25 @@ All on macOS arm64 (Apple Silicon), Rust 1.100.0, with `--locked`.
 | `cargo test --locked --no-fail-fast` (all 15 packages) | 2,956 passed, 0 failed, 1 ignored (the input method's timing report, ignored on `main` too) across 31 test binaries |
 | `cargo deny --all-features check` | exit 3, as on `main` — 31 distinct errors against 35: four cleared (`instant`, `bincode`, `rustybuzz` unmaintained; a `tokio` unsoundness), none new |
 | `cargo audit` | exit 1, as on `main` — the same 20 vulnerabilities; 43 findings against 47, the same four cleared, none new |
-| `cargo build --release --locked` | builds; see the Dependencies note on stripping |
+| `cargo build --release --locked` | 6 m 45 s; 42,450,016 bytes, stripped (with `llvm-tools` installed) |
+| `cargo check --workspace --all-targets --locked --target x86_64-apple-darwin` | clean |
 | Leak retest | above |
+| Overlays without `DodoApp` | `settings::tests`' real dialog in a real `Root` is drawn and measured |
+| Tray **Settings…** after a true close | a temporary harness closed the window with `remove_window`, then called the tray's own Settings path: one window reopened, `has_active_dialog` true |
 
-**Targets.** `aarch64-apple-darwin` was built, tested and run. Windows and Linux were **not
-built** — neither can be from a Mac (`aws-lc-sys`'s C build) — so nothing here claims them; the
+**Targets.** `aarch64-apple-darwin` was built, tested and run; `x86_64-apple-darwin` was
+type-checked, not run. Windows and Linux were **not built** — neither can be from a Mac (`aws-lc-sys`'s C build) — so nothing here claims them; the
 platform crates they now use (`gpui_platform_windows`, `gpui_platform_linux`) are new code to dodo
 and their first CI run is the first evidence.
 
 ## What needs the captain's eyes
 
-Compiling proves none of these:
+No screenshot could be taken in the session that did this work: `screencapture` was refused for
+every window, on the old backend as much as the new. Compiling proves none of these:
 
 - The scroll-bounce and nested-scroll changes, in every pane on macOS.
 - Flow on a large diagram — the canvas's level-of-detail switches now price GPUI 0.3's real cost.
-- The tray's **Settings…** after closing the window, and the Settings dialog without the kit's
-  hidden header (its search box and page list).
+- How the Settings dialog looks without the kit's hidden header (its search box and page list),
+  and the tray's **Settings…** after closing the window — shown to open, not seen.
 - Multi-line paste into single-line fields.
 - A Windows and a Linux build of this branch.
