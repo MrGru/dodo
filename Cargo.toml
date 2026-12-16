@@ -70,6 +70,7 @@ exclude = ["tools/update-manifest", "repro"]
 name = "dodo"
 version = "0.2.12"
 edition = "2024"
+rust-version = "1.100"
 # dodo's own source. It says nothing about the terms under which a *built*
 # binary may be distributed — the dependency graph contains GPL-3.0-or-later
 # crates that link into every build. THIRD-PARTY-NOTICES.md records which, and
