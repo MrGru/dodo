@@ -25,6 +25,8 @@ samples! {
     plain SearchSettingsPlaceholder;
     plain NoSettingsMatch;
     plain Tools;
+    plain ToolsDetached;
+    plain ReturnTool;
     plain JsonFormatterTitle;
     plain EncoderDecoderTitle;
     plain ApiExplorerTitle;

@@ -51,7 +51,7 @@ in three comments and one doc before being corrected. "What 'verified' means" in
 `docs/release.md` has the panic, the run IDs and the fix, and the two release workflows carry it in
 their own comments.
 
-**Closing the single window quits the app through `QuitMode::LastWindowClosed`** — GPUI's own
+**Closing the last window quits the app through `QuitMode::LastWindowClosed`** — GPUI's own
 check, run after the window is removed and its close observers have run, not a callback that
 force-quits — plus a macOS-only `cmd-w` binding, needed because dodo installs no menu bar for that
 shortcut to hang off. The tray overrides the mode to `QuitMode::Explicit` at runtime once its icon

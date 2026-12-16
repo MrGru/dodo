@@ -33,6 +33,8 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
                 "Không có cài đặt nào khớp với tìm kiếm đó.".into()
             }
         Text::Tools => "Công cụ".into(),
+        Text::ToolsDetached => "Tất cả công cụ đang ở cửa sổ riêng. Đóng cửa sổ công cụ để đưa công cụ về đây.".into(),
+        Text::ReturnTool => "Kéo vào thanh bên hoặc nhấp để đưa về".into(),
         Text::JsonFormatterTitle => "Định dạng JSON".into(),
         Text::EncoderDecoderTitle => "Mã hoá / Giải mã".into(),
         Text::ApiExplorerTitle => "Khám phá API".into(),

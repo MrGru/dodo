@@ -194,6 +194,15 @@ impl Session {
             .and_then(|state| state.store_error.as_ref().map(SessionStoreError::message))
     }
 
+    // The main window keeps its original key. Detached windows reuse the
+    // same schema, validation, display lookup and coalesced writer.
+    fn window_record(tool: Option<&str>, cx: &App) -> Option<WindowRecord> {
+        Self::read(cx, |document| match tool {
+            Some(code) => document.tool_windows.get(code).cloned(),
+            None => document.window.clone(),
+        })
+    }
+
     /// Where to open the window, or `None` to use the caller's default.
     ///
     /// This is the whole of the geometry decision as far as the rest of dodo is
@@ -205,8 +214,8 @@ impl Session {
     /// The display the window was on comes first in the list handed to `place`,
     /// which is what makes it both the preferred display and the one an
     /// unplaceable rectangle is centred on. Gone, the primary takes its place.
-    pub fn window_bounds(cx: &App) -> Option<WindowBounds> {
-        let record = Self::read(cx, |document| document.window.clone())?;
+    pub fn window_bounds(tool: Option<&str>, cx: &App) -> Option<WindowBounds> {
+        let record = Self::window_record(tool, cx)?;
         let bounds = geometry::place_record(
             &record,
             &displays(record.display.as_deref(), cx),
@@ -232,10 +241,8 @@ impl Session {
     ///
     /// `None` — no saved display, or one that is not attached any more — leaves
     /// gpui on the primary display, which is the unplugged-monitor case.
-    pub fn window_display(cx: &App) -> Option<DisplayId> {
-        let uuid = Self::read(cx, |document| {
-            document.window.as_ref().and_then(|w| w.display.clone())
-        })?;
+    pub fn window_display(tool: Option<&str>, cx: &App) -> Option<DisplayId> {
+        let uuid = Self::window_record(tool, cx)?.display?;
         display_by_uuid(&uuid, cx).map(|display| display.id())
     }
 
@@ -280,7 +287,12 @@ impl Session {
     /// stored **with the display it is measured against** — see
     /// [`Session::window_display`] for why the rectangle is meaningless without
     /// it on macOS.
-    pub fn set_window(bounds: WindowBounds, display: Option<String>, cx: &mut App) {
+    pub fn set_window(
+        tool: Option<&str>,
+        bounds: WindowBounds,
+        display: Option<String>,
+        cx: &mut App,
+    ) {
         let (mode, rect) = match bounds {
             WindowBounds::Windowed(rect) => (WindowMode::Windowed, rect),
             WindowBounds::Maximized(rect) => (WindowMode::Maximized, rect),
@@ -289,14 +301,19 @@ impl Session {
         let (x, y, width, height) = geometry::record_of(rect);
 
         Self::edit(cx, |document| {
-            document.window = Some(WindowRecord {
+            let record = WindowRecord {
                 mode,
                 x,
                 y,
                 width,
                 height,
                 display,
-            });
+            };
+            if let Some(code) = tool {
+                document.tool_windows.insert(code.to_owned(), record);
+            } else {
+                document.window = Some(record);
+            }
         });
     }
 
@@ -626,6 +643,7 @@ mod tests {
         cx.update(|cx| {
             for width in [800., 810., 820., 830., 900.] {
                 Session::set_window(
+                    None,
                     WindowBounds::Windowed(Bounds {
                         origin: point(px(0.), px(0.)),
                         size: size(px(width), px(620.)),
@@ -643,6 +661,42 @@ mod tests {
         assert_eq!(window.mode, WindowMode::Windowed);
     }
 
+    #[gpui_kit::test]
+    fn tool_windows_remember_independent_geometry_without_changing_the_main_window(
+        cx: &mut TestAppContext,
+    ) {
+        let store = install(cx, Ok(SessionDocument::new()));
+        let rect = |x| Bounds::new(point(px(x), px(40.)), size(px(800.), px(600.)));
+        cx.update(|cx| {
+            Session::set_window(None, WindowBounds::Windowed(rect(10.)), None, cx);
+            Session::set_window(
+                Some("docker"),
+                WindowBounds::Maximized(rect(50.)),
+                Some("gone".into()),
+                cx,
+            );
+            Session::set_window(Some("cleaner"), WindowBounds::Windowed(rect(90.)), None, cx);
+            assert_eq!(
+                Session::window_bounds(None, cx),
+                Some(WindowBounds::Windowed(rect(10.)))
+            );
+            assert_eq!(
+                Session::window_bounds(Some("docker"), cx),
+                Some(WindowBounds::Maximized(rect(50.)))
+            );
+            assert_eq!(Session::window_display(Some("docker"), cx), None);
+            assert_eq!(Session::window_bounds(Some("another"), cx), None);
+        });
+        settle(cx);
+        let saved = store.load().expect("loads");
+        let bytes = serde_json::to_vec(&saved).expect("serializes");
+        let read = super::services::session_store::parse_document(&bytes).expect("parses");
+        assert_eq!(read, saved);
+        assert_eq!(read.tool_windows["cleaner"].x, 90.);
+        assert_eq!(read.tool_windows["docker"].display.as_deref(), Some("gone"));
+        assert_eq!(store.writes(), 1);
+    }
+
     /// A maximized or fullscreen window keeps its **restore** rectangle, so
     /// unzooming after a restart lands where it did before.
     #[gpui_kit::test]
@@ -653,7 +707,7 @@ mod tests {
             size: size(px(900.), px(620.)),
         };
 
-        cx.update(|cx| Session::set_window(WindowBounds::Fullscreen(restore), None, cx));
+        cx.update(|cx| Session::set_window(None, WindowBounds::Fullscreen(restore), None, cx));
         settle(cx);
 
         let window = store.load().expect("loads").window.expect("a window");
@@ -665,7 +719,7 @@ mod tests {
     #[gpui_kit::test]
     fn with_no_saved_window_there_is_nothing_to_restore(cx: &mut TestAppContext) {
         install(cx, Ok(SessionDocument::new()));
-        assert!(cx.update(|cx| Session::window_bounds(cx)).is_none());
+        assert!(cx.update(|cx| Session::window_bounds(None, cx)).is_none());
     }
 
     /// A session holding `record` was loaded.
@@ -706,7 +760,7 @@ mod tests {
                 size: size(px(1000.), px(700.)),
             };
             assert_eq!(
-                cx.update(|cx| Session::window_bounds(cx)),
+                cx.update(|cx| Session::window_bounds(None, cx)),
                 Some(expected(rect)),
                 "{mode:?} did not survive the round trip",
             );
@@ -730,7 +784,7 @@ mod tests {
         );
 
         let restored = cx
-            .update(|cx| Session::window_bounds(cx))
+            .update(|cx| Session::window_bounds(None, cx))
             .expect("something to open");
         let rect = restored.get_bounds();
 
@@ -757,7 +811,7 @@ mod tests {
                 display: None,
             }),
         );
-        assert!(cx.update(|cx| Session::window_bounds(cx)).is_none());
+        assert!(cx.update(|cx| Session::window_bounds(None, cx)).is_none());
     }
 
     #[gpui_kit::test]

@@ -303,7 +303,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSImage",
     "NSResponder",
 ] }
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSData"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSData", "NSGeometry", "objc2-core-foundation"] }
 
 # The macOS menu bar item and Windows notification-area icon. Only `src/tray`
 # may name this crate; its native event loop integration is what lets one tray
@@ -329,6 +329,9 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    # Convert a captured drag to the destination monitor's DPI.
+    "Win32_Graphics_Gdi",
+    "Win32_UI_HiDpi",
     "Win32_System_Console",
     # `MessageBeep`, which Windows declares here rather than beside the message
     # box constants it takes. Keyboard Hook uses the system sound for the

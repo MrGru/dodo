@@ -31,6 +31,8 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
             }
         Text::NoSettingsMatch => "No setting matches that search.".into(),
         Text::Tools => "Tools".into(),
+        Text::ToolsDetached => "All tools are in separate windows. Close a tool window to return it here.".into(),
+        Text::ReturnTool => "Drag to the sidebar or click to return".into(),
         Text::JsonFormatterTitle => "Json formatter".into(),
         Text::EncoderDecoderTitle => "Encoder / Decoder".into(),
         Text::ApiExplorerTitle => "API Explorer".into(),

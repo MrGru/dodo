@@ -33,6 +33,8 @@ pub enum Text {
 
     // Sidebar.
     Tools,
+    ToolsDetached,
+    ReturnTool,
     JsonFormatterTitle,
     EncoderDecoderTitle,
     ApiExplorerTitle,

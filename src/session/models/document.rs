@@ -57,6 +57,8 @@
 //! [`super::features`] is where that is resolved, and its module doc carries the
 //! four rules — including the one that keeps the sidebar from ever being empty.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// The schema version written into every `session.json`.
@@ -74,7 +76,9 @@ use serde::{Deserialize, Serialize};
 /// **Version 3 carried the tray's keyboard input language.** Current builds
 /// read that field only to migrate it into `input-method.json`; the input
 /// method's own durable settings are now the one source of truth.
-pub const SCHEMA_VERSION: u32 = 3;
+///
+/// Version 4 remembers a restore rectangle for each tool opened separately.
+pub const SCHEMA_VERSION: u32 = 4;
 
 /// Everything dodo restores when it reopens.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -88,6 +92,9 @@ pub struct SessionDocument {
     /// Where the window was and how big, or `None` before it has ever moved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowRecord>,
+    /// Last geometry by stable tool code. Presence never opens a window at launch.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tool_windows: BTreeMap<String, WindowRecord>,
     /// Which tool was open, and how the sidebar was showing it.
     #[serde(default)]
     pub workspace: Workspace,

@@ -27,6 +27,10 @@
 //! hover label and the binding are the one function [`section_shortcut`] apart,
 //! so they cannot drift.
 
+mod tabs;
+
+use std::collections::HashMap;
+
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{
     ActiveTheme, Selectable as _, Sizable as _, TITLE_BAR_HEIGHT, TitleBar, h_flex, v_flex,
@@ -37,8 +41,6 @@ use gpui_kit::*;
 use crate::app_icon::AppIcon;
 use crate::encoder_decoder::Format;
 use crate::i18n::{shell, t};
-#[cfg(target_os = "macos")]
-use crate::input_method::InputMethod;
 use crate::quick_nav::models::detect::Detector;
 use crate::quick_nav::models::route::Route;
 use crate::quick_nav::{self, LeaveInsertMode, QuickNav, QuickNavigate};
@@ -205,7 +207,12 @@ pub struct Layout {
     /// title bar's toggle is the only thing that flips this, and the value is
     /// persisted in `session.json` (via [`Session::sidebar_collapsed`]).
     sidebar_hidden: bool,
-    active: View,
+    // All enabled tools can be in standalone windows at once.
+    active: Option<View>,
+    main: Option<AnyWindowHandle>,
+    detached: HashMap<View, AnyWindowHandle>,
+    rail_bounds: ScrollHandle,
+    drag: Option<tabs::Drag>,
     /// Which tools the sidebar lists, and in what order — the Features settings
     /// page, resolved against this build's [`View::ALL`].
     ///
@@ -227,18 +234,12 @@ pub struct Layout {
     /// reachable state rather than the absence of one. [`Layout::new`] takes it
     /// at startup and [`Layout::leave_insert_mode`] takes it back.
     focus: FocusHandle,
-    /// Keeps the window-bounds observer alive: a `Subscription` unsubscribes
-    /// when it drops, so this field is the subscription, not bookkeeping.
-    _bounds: Subscription,
     /// Repaints the title bar when the updater's [`AvailableUpdate`] global
     /// changes, so the Update button appears (or vanishes) the moment a check
     /// finds (or clears) an offer — including the check the tray runs on reopen.
     ///
     /// [`AvailableUpdate`]: crate::updater::AvailableUpdate
     _update: Subscription,
-    /// Re-checks macOS Accessibility after Dodo returns from System Settings.
-    #[cfg(target_os = "macos")]
-    _activation: Subscription,
     /// One live view per tool, built once and never rebuilt — the [`tools!`]
     /// table's own struct, so the pane a row declares is the pane this holds.
     ///
@@ -252,21 +253,7 @@ impl Layout {
     /// the first tool. The open tool, the tool list and whether the sidebar was
     /// hidden are all restored from `session.json` when there is one; see
     /// [`crate::session`].
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // The menu bar item's Settings row opens this pane's dialog, and
-        // `settings::open` needs a handle to the pane. Published here rather
-        // than fetched there because the window can be closed and rebuilt while
-        // the process lives on: every rebuild runs this and refreshes the
-        // handle. A `cfg` for the same reason `main.rs` has one around the tray
-        // module — it does not exist off macOS or Windows.
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        crate::tray::attach_layout(cx.entity().downgrade(), cx);
-
-        // dodo opens in normal mode, so the pane takes focus straight away. See
-        // [`Layout::focus`] for why that has to be someone's rather than nobody's.
-        let focus = cx.focus_handle();
-        window.focus(&focus, cx);
-
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // The tool list first, because it is what decides whether the
         // remembered tool is still a tool the sidebar has. A `session.json`
         // naming a tool that has since been switched off opens on the first
@@ -283,42 +270,18 @@ impl Layout {
         // is generated from the same rows the sidebar is, so there is no list
         // here to fall out of step with the list up there.
         let panes = Panes::new(window, cx);
-        // What [`Layout::activate`] would have done, done by hand because there
-        // is no `self` to call it on yet: opening straight onto Docker has to
-        // start its polling, or the restored session shows an empty list until
-        // the user clicks something else and back.
-        if active == View::Docker {
-            panes.docker.update(cx, |docker, cx| docker.activate(cx));
-        }
-
         Self {
             sidebar_hidden,
-            active,
+            active: Some(active),
+            main: None,
+            detached: HashMap::new(),
+            rail_bounds: ScrollHandle::new(),
+            drag: None,
             features,
-            focus,
-            // Every window move and resize, coalesced into a save by
-            // `Session::set_window` — see `session`'s module doc for why that
-            // matters and how. The `Subscription` has to be held or it
-            // unsubscribes immediately.
-            _bounds: cx.observe_window_bounds(window, |_, window, cx| {
-                // The display's stable UUID, not its `DisplayId`, which is only
-                // an index into this run's display list. `Session::set_window`
-                // says why the rectangle needs it at all.
-                let display = window
-                    .display(cx)
-                    .and_then(|display| display.uuid().ok())
-                    .map(|uuid| uuid.to_string());
-                Session::set_window(window.window_bounds(), display, cx);
-            }),
+            focus: cx.focus_handle(),
             // Only a repaint: the button reads the global directly in `render`,
             // so nothing here has to carry the version — it just has to notice.
             _update: cx.observe_global::<updater::AvailableUpdate>(|_, cx| cx.notify()),
-            #[cfg(target_os = "macos")]
-            _activation: cx.observe_window_activation(window, |_, window, cx| {
-                if window.is_window_active() {
-                    InputMethod::reconcile_event_tap_after_activation(cx);
-                }
-            }),
             panes,
         }
     }
@@ -329,11 +292,8 @@ impl Layout {
     /// Both the sidebar rows and quick navigation come through here, so a jump
     /// leaves the app in exactly the state a click would have.
     fn activate(&mut self, view: View, cx: &mut Context<Self>) {
-        self.active = view;
-        self.panes.docker.update(cx, |docker, cx| match view {
-            View::Docker => docker.activate(cx),
-            _ => docker.set_section_active(false, cx),
-        });
+        self.active = Some(view);
+        self.sync_docker(cx);
         // Re-selecting the tool already open writes nothing: `Session::edit`
         // drops a change that leaves the document as it was.
         Session::set_active_tool(view.code(), cx);
@@ -365,7 +325,10 @@ impl Layout {
     /// the rail and the section shortcuts index into, so a shortcut can never
     /// point at a different tool than the icon it labels.
     fn visible_tools(&self) -> impl Iterator<Item = View> + '_ {
-        self.features.visible().filter_map(View::lookup)
+        self.features
+            .visible()
+            .filter_map(View::lookup)
+            .filter(|view| !self.detached.contains_key(view))
     }
 
     /// The sidebar's tools, shown or not, in the user's order. What the
@@ -390,6 +353,16 @@ impl Layout {
         cx: &mut Context<Self>,
     ) -> Result<(), FeatureError> {
         self.features.set_enabled(code, enabled)?;
+        if !enabled
+            && let Some(handle) = View::lookup(code)
+                .and_then(|view| self.detached.get(&view))
+                .copied()
+        {
+            // Closing runs the shared reattachment observer. Release the layout first.
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            });
+        }
         self.tool_list_changed(cx);
         Ok(())
     }
@@ -417,12 +390,7 @@ impl Layout {
     fn tool_list_changed(&mut self, cx: &mut Context<Self>) {
         Session::set_tools(self.features.record(), cx);
 
-        let shown = View::shown(&self.features, Some(self.active.code()));
-        if shown == self.active {
-            cx.notify();
-        } else {
-            self.activate(shown, cx);
-        }
+        self.reconcile_selection(cx);
 
         // The control that made this change is drawn by the **settings
         // dialog**, a different entity in a layer this one does not own, so
@@ -454,7 +422,17 @@ impl Layout {
             cx.propagate();
             return;
         };
-        self.apply_route(route, window, cx);
+        let view = View::for_detector(route.detector());
+        if let Some(handle) = self.detached.get(&view) {
+            // The tool's input and any dialogs must use their actual host.
+            let _ = handle.update(cx, |_, host, cx| {
+                host.activate_window();
+                self.apply_route(route, host, cx);
+            });
+        } else {
+            self.activate(view, cx);
+            self.apply_route(route, window, cx);
+        }
     }
 
     /// The detectors whose tool the sidebar still lists.
@@ -488,9 +466,7 @@ impl Layout {
     /// before any route existed; two copies of it could disagree about which
     /// tool a detector belongs to, and the one that could disagree silently is
     /// the one deciding whether the detector runs at all.
-    fn apply_route(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
-        self.activate(View::for_detector(route.detector()), cx);
-
+    fn apply_route(&self, route: Route, window: &mut Window, cx: &mut App) {
         match route {
             Route::Json(text) => {
                 self.panes
@@ -528,7 +504,6 @@ impl Layout {
                     .update(cx, |view, cx| view.open_tab(source, window, cx));
             }
         }
-        cx.notify();
     }
 
     /// `Esc`: leave the focused input, which is what puts the app back in normal
@@ -651,11 +626,22 @@ impl Layout {
         TitleBar::new().child(left).child(right)
     }
 
+    fn tool_pane(&self, view: View) -> Div {
+        v_flex()
+            .h_full()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .p_4()
+            .child(main_pane().child(self.panes.place(view, tool_box())))
+    }
+
     /// The icon-only sidebar rail: one large glyph per **visible** tool, in the
     /// user's own order, each naming itself and its shortcut on hover.
-    fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn rail(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         v_flex()
             .id("sidebar-rail")
+            .track_scroll(&self.rail_bounds)
             .h_full()
             .flex_shrink_0()
             .w(px(SIDEBAR_RAIL_WIDTH))
@@ -668,8 +654,7 @@ impl Layout {
             .children(
                 self.visible_tools()
                     .enumerate()
-                    .map(|(index, view)| self.rail_item(index, view, cx))
-                    .collect::<Vec<_>>(),
+                    .map(|(index, view)| self.rail_item(index, view, cx)),
             )
     }
 
@@ -677,7 +662,7 @@ impl Layout {
     /// — the tool's own translated name, followed by the `Cmd`/`Ctrl` shortcut
     /// that reaches it. The label and the binding are one [`section_shortcut`]
     /// apart, so they read the same key.
-    fn rail_item(&self, index: usize, view: View, cx: &mut Context<Self>) -> Button {
+    fn rail_item(&self, index: usize, view: View, cx: &Context<Self>) -> impl IntoElement + use<> {
         let layout = cx.entity();
         let name = t(view.title(), cx);
         let tooltip: SharedString = match section_shortcut(index) {
@@ -685,15 +670,16 @@ impl Layout {
             None => name,
         };
 
-        Button::new(("rail-item", index))
+        let button = Button::new(view.code())
             .ghost()
-            .selected(self.active == view)
+            .selected(self.active == Some(view))
             .w(px(SIDEBAR_RAIL_WIDTH - 12.))
             .tooltip(tooltip)
             .child(view.icon().view().with_size(px(SIDEBAR_ICON_SIZE)))
             .on_click(move |_, _, cx| {
                 layout.update(cx, |this, cx| this.activate(view, cx));
-            })
+            });
+        self.draggable_row(button, view, index, cx)
     }
 }
 
@@ -711,6 +697,7 @@ impl Render for Layout {
             .on_action(cx.listener(Self::quick_navigate))
             .on_action(cx.listener(Self::leave_insert_mode))
             .on_action(cx.listener(Self::activate_section))
+            .map(|root| tabs::drag_events(root, cx.entity()))
             .size_full()
             .bg(cx.theme().background)
             .child(self.title_bar(cx))
@@ -722,25 +709,17 @@ impl Render for Layout {
                     // The toggle hides the whole rail; shown, it is the icon
                     // sidebar.
                     .when(!self.sidebar_hidden, |this| this.child(self.rail(cx)))
-                    .child(
-                        v_flex()
-                            .h_full()
+                    .child(match self.active {
+                        Some(view) => self.tool_pane(view),
+                        None => div()
                             .flex_1()
-                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .p_4()
-                            // The tool scrolls rather than being squeezed, and
-                            // how that is arranged is [`main_pane`] and
-                            // [`tool_box`]. …and which tool goes in the box is
-                            // the table's answer, not a `match` here:
-                            // `Panes::place` is generated from the same rows the
-                            // rail walks, so a tool cannot be listed in one and
-                            // missing from the other.
-                            .child(
-                                main_pane().child(
-                                    tool_box().map(|this| self.panes.place(self.active, this)),
-                                ),
-                            ),
-                    ),
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t(shell::Text::ToolsDetached, cx)),
+                    }),
             )
     }
 }

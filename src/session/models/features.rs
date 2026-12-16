@@ -250,6 +250,24 @@ impl Features {
         true
     }
 
+    /// Insert at a rail gap. The next tool identifies the gap even when
+    /// hidden or detached entries make rail indices differ from settings.
+    pub fn move_before(&mut self, code: &str, next: Option<&str>) -> bool {
+        let Some(from) = self.entries.iter().position(|entry| entry.code == code) else {
+            return false;
+        };
+        let gap = match next {
+            Some(next) => {
+                let Some(index) = self.entries.iter().position(|entry| entry.code == next) else {
+                    return false;
+                };
+                index
+            }
+            None => self.entries.len(),
+        };
+        self.move_to(code, gap - usize::from(from < gap))
+    }
+
     /// Moves one tool by `delta` places, stopping at either end.
     ///
     /// The keyboard half of the reorder, and the reason the move-up/move-down
@@ -288,6 +306,30 @@ mod tests {
     /// about *a* list of tools, and testing them against `View::ALL` would tie
     /// every assertion to whichever six tools happen to ship.
     const KNOWN: [&str; 4] = ["alpha", "beta", "gamma", "delta"];
+
+    #[test]
+    fn rail_gaps_keep_hidden_entries_and_use_the_same_order_as_settings() {
+        let mut features = Features::resolve(None, &KNOWN);
+        features.set_enabled("beta", false).unwrap();
+        assert!(features.move_before("alpha", Some("delta")));
+        assert_eq!(codes(&features), ["beta", "gamma", "alpha", "delta"]);
+        assert!(features.move_before("delta", Some("gamma")));
+        assert_eq!(
+            features.visible().collect::<Vec<_>>(),
+            ["delta", "gamma", "alpha"]
+        );
+        assert!(!features.move_before("delta", Some("delta")));
+        assert!(!features.move_before("delta", Some("gone")));
+        assert!(features.move_before("delta", None));
+        assert_eq!(
+            features.visible().collect::<Vec<_>>(),
+            ["gamma", "alpha", "delta"]
+        );
+        assert_eq!(
+            Features::resolve(Some(&features.record()), &KNOWN),
+            features
+        );
+    }
 
     fn record(code: &str, enabled: bool) -> ToolRecord {
         ToolRecord {

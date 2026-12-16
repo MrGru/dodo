@@ -74,7 +74,7 @@ pub mod startup;
 use dodo_ime_core::{ActiveLanguages, LanguageId};
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures_util::StreamExt as _;
-use gpui_kit::{App, BorrowAppContext as _, Global, QuitMode, Subscription, Task, WeakEntity};
+use gpui_kit::{App, BorrowAppContext as _, Global, QuitMode, Subscription, Task};
 use tray_icon::menu::MenuEvent;
 use tray_icon::{TrayIcon, TrayIconBuilder, TrayIconEvent};
 
@@ -121,14 +121,6 @@ pub struct Tray {
     menu: TrayMenu,
     /// The selected keyboard input language, shared with `input-method.json`.
     input_language: LanguageId,
-    /// The pane, so the Settings row can open the dialog it belongs to.
-    ///
-    /// Published by [`Layout::new`] rather than fetched from here, because the
-    /// window can be closed and rebuilt: every rebuild constructs a new
-    /// `Layout` and re-publishes, so the handle refreshes itself. Weak, and a
-    /// handle that will not upgrade degrades to "just show the window", which
-    /// is the right failure.
-    layout: Option<WeakEntity<Layout>>,
     /// The drain task. Held rather than detached so that delivery stops when
     /// the global is dropped, and so the listener cannot outlive the icon it
     /// speaks for.
@@ -229,11 +221,6 @@ fn restored_language(stored: Option<String>, fallback: LanguageId) -> LanguageId
         .unwrap_or(fallback)
 }
 
-/// Hands the tray the pane it needs for the Settings row.
-///
-/// Called from [`Layout::new`], which runs once per window — including the
-/// window the tray itself rebuilds — so the handle is refreshed rather than
-/// stale. A no-op when the tray never came up.
 /// Updates the live menu when the shared enabled-language setting changes.
 pub fn set_active_languages(active: ActiveLanguages, selected: LanguageId, cx: &mut App) {
     let Some(tray) = cx.try_global::<Tray>() else {
@@ -244,13 +231,6 @@ pub fn set_active_languages(active: ActiveLanguages, selected: LanguageId, cx: &
     if needs_selection {
         Tray::set_input_language(selected, cx);
     }
-}
-
-pub fn attach_layout(layout: WeakEntity<Layout>, cx: &mut App) {
-    if cx.try_global::<Tray>().is_none() {
-        return;
-    }
-    cx.update_global::<Tray, _>(|tray, _| tray.layout = Some(layout));
 }
 
 /// One event from either of the two global channels `tray-icon` owns.
@@ -331,7 +311,6 @@ pub fn init(cx: &mut App) -> bool {
         icon,
         menu,
         input_language: language,
-        layout: None,
         events,
         localization,
         #[cfg(target_os = "macos")]
@@ -406,10 +385,8 @@ async fn drain(mut receiver: UnboundedReceiver<Signal>, cx: &mut gpui_kit::Async
 /// Shows dodo's window and brings it to the front.
 ///
 /// `cx.activate` comes first because raising a window in a background
-/// application does not bring the application forward. `cx.windows()` rather
-/// than `cx.active_window()` for the reason `main.rs` already documents: the
-/// active window is the *key* window and is `None` whenever dodo is not
-/// frontmost — which, clicking a menu bar item, it usually is not.
+/// application does not bring the application forward. Only the main
+/// window hosts Settings and the rail, even if a detached tool has focus.
 fn open_dodo(cx: &mut App) {
     after_window(cx, |_| ());
 }
@@ -443,7 +420,7 @@ fn show_window(cx: &mut App) -> Option<Task<gpui_kit::Result<()>>> {
     crate::updater::check_now(cx);
 
     cx.activate(true);
-    if let Some(window) = cx.windows().first().cloned() {
+    if let Some((_, window)) = Layout::main_window(cx) {
         let _ = window.update(cx, |_, window, _| window.activate_window());
         return None;
     }
@@ -463,12 +440,7 @@ fn open_settings(cx: &mut App) {
 
 /// Opens the Settings dialog in the window [`open_settings`] has just shown.
 fn show_settings(cx: &mut App) {
-    let Some(layout) = cx.try_global::<Tray>().and_then(|tray| tray.layout.clone()) else {
-        // No pane published yet: the window is on screen, which is most of what
-        // was asked for, and the user is one click from Settings themselves.
-        return;
-    };
-    let Some(window) = cx.windows().first().cloned() else {
+    let Some((layout, window)) = Layout::main_window(cx) else {
         return;
     };
     let _ = window.update(cx, |_, window, cx| {

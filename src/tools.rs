@@ -128,7 +128,7 @@ macro_rules! tools {
         /// of a row that is a **compatibility surface** — see this module's doc
         /// for what changing one costs. A code this build does not know opens a
         /// tool it does have rather than failing to start; see [`View::shown`].
-        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
         pub enum View {
             $(
                 $(#[$attr])*

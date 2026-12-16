@@ -427,7 +427,7 @@ fn local_database_containers() -> Vec<database::models::local::LocalContainer> {
         .collect()
 }
 
-/// Opens dodo's one window, restored the way the session left it.
+/// Opens the main window, restored the way the session left it.
 ///
 /// **Extracted so the tray's "Open Dodo" can call it too.** A user who closed
 /// the window keeps the process — see `tray::init` — and reopening has to
@@ -448,32 +448,28 @@ fn open_main_window(cx: &mut App) -> Task<Result<()>> {
     #[cfg(target_os = "macos")]
     window_icon::set_macos_dock_visible(true);
 
-    let options = window_options(cx);
-    let opening = gpui_kit::open_window(options, cx, |window, cx| {
-        cx.new(|cx| layout::Layout::new(window, cx))
-    });
+    let options = window_options(None, cx);
+    let opening = gpui_kit::open_window(options, cx, layout::Layout::mount);
     cx.spawn(async move |_| opening.await.map(drop))
 }
 
 /// Where and how the window opens. Read from the session every time, so a
 /// reopen honours a rectangle the user has moved since launch.
-fn window_options(cx: &mut App) -> WindowOptions {
+fn window_options(tool: Option<&str>, cx: &App) -> WindowOptions {
     WindowOptions {
         // The saved rectangle has already been placed against the displays
         // that exist now, so an unplugged monitor or a changed resolution
         // arrives here as `None` or as a corrected rectangle, never as
         // somewhere unreachable. `session::models::geometry` is where that
         // judgement lives.
-        window_bounds: Some(
-            session::Session::window_bounds(cx)
-                .unwrap_or_else(|| session::default_window_bounds(cx)),
-        ),
+        window_bounds: session::Session::window_bounds(tool, cx)
+            .or_else(|| tool.is_none().then(|| session::default_window_bounds(cx))),
         // The monitor the window was on, when it is still attached. Paired with
         // the rectangle above rather than optional decoration: on macOS every
         // coordinate gpui reports is display-*local*, so the rectangle alone
         // cannot say which screen it meant. `Session::window_display` has the
         // detail.
-        display_id: session::Session::window_display(cx),
+        display_id: session::Session::window_display(tool, cx),
         // Stops a resize drag before the layout has to cope: the icon rail plus
         // the main pane at its minimum. `layout::window_min_size` derives it,
         // and the scroll container in `Layout::render` is what covers the case
@@ -524,7 +520,7 @@ fn window_options(cx: &mut App) -> WindowOptions {
 /// fails to come up the quit mode is never switched, and this closes dodo
 /// exactly as it always did.
 ///
-/// macOS only. Windows and Linux close a single-window app with Alt-F4, and
+/// macOS only. Windows and Linux close a window with Alt-F4, and
 /// Ctrl-W is not free there — it is "delete previous word" in a text field.
 ///
 /// **The `defer` is load-bearing, and the first version of this shipped without
@@ -539,16 +535,12 @@ fn window_options(cx: &mut App) -> WindowOptions {
 fn init_close_window_binding(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("cmd-w", CloseWindow, None)]);
     cx.on_action(|_: &CloseWindow, cx: &mut App| {
-        cx.defer(|cx| {
-            // Every open window, which is one. `App::active_window` is
-            // deliberately not used: it is the *key* window and is `None`
-            // whenever the app is not frontmost. The only way `update` can fail
-            // from here is a window that closed between the keystroke and the
-            // flush, which needs no handling — it is already gone.
-            for window in cx.windows() {
+        // Capture the key window now. Focus can change before the effect runs.
+        if let Some(window) = cx.active_window() {
+            cx.defer(move |cx| {
                 let _ = window.update(cx, |_, window, _| window.remove_window());
-            }
-        });
+            });
+        }
     });
 }
 
