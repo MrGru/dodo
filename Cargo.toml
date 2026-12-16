@@ -64,7 +64,7 @@ default-members = [
 # same reason `tools/update-manifest` is — a `[workspace]` table here otherwise
 # claims every package below the root, and `workspace.exclude` matches paths,
 # not patterns.
-exclude = ["tools/update-manifest", "repro"]
+exclude = ["tools/update-manifest", "repro", "patches/accesskit_macos"]
 
 [package]
 name = "dodo"
@@ -427,3 +427,9 @@ inherits = "release"
 debug = "full"
 split-debuginfo = "packed"
 strip = "none"
+
+# Backport https://github.com/AccessKit/accesskit/pull/835 to 0.26.3.
+# GPUI 0.3.0 exchanges AccessKit 0.24 types and cannot use the 0.27 adapter.
+# Keep repro/Cargo.toml in sync when retiring this override.
+[patch.crates-io]
+accesskit_macos = { path = "patches/accesskit_macos" }

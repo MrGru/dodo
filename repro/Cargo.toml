@@ -4,8 +4,8 @@
 # and listed in the root `[workspace].exclude`) so it carries its own lockfile
 # and does not enter dodo's default build. It depends on the exact GPUI backend
 # dodo ships through GPUI Kit 1.0 — the official `gpui` / `gpui_platform`
-# `=0.3.0` — with nothing patched, because that backend releases the window's
-# surfaces on its own. Build/run from this directory:
+# `=0.3.0` — with the same AccessKit observer fix as dodo. The backend
+# releases the window's surfaces on its own. Build/run from this directory:
 #     cargo run --release --locked   # watch [REPRO-SAMPLE] IOSurface per cycle
 [package]
 name = "dodo-window-lifecycle-repro"
@@ -29,3 +29,6 @@ gpui_platform = { version = "=0.3.0", default-features = false, features = ["fon
 # Own workspace root: keeps this crate self-contained and immune to the parent
 # dodo `[workspace]` above it in the tree.
 [workspace]
+
+[patch.crates-io]
+accesskit_macos = { path = "../patches/accesskit_macos" }
