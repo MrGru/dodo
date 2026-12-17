@@ -82,7 +82,8 @@ fn section_shortcut(index: usize) -> Option<String> {
 #[action(namespace = dodo, no_json)]
 struct ActivateSection(usize);
 
-/// Registers the section-switch key bindings.
+/// Registers the section-switch key bindings, and the JSON formatter's paste
+/// for when focus rests on the pane itself.
 ///
 /// Must run after `gpui_kit::component::init`, the same ordering rule
 /// `quick_nav::init` and the feature crates' `init`s depend on: a binding
@@ -114,6 +115,17 @@ pub fn init(cx: &mut App) {
             ctrl,
             ActivateSection(index),
             Some(quick_nav::KEY_CONTEXT),
+        ));
+    }
+    // Registered after `quick_nav`'s bindings for the same chords, so at equal
+    // depth these are tried first; `paste_json` propagates whatever it does not
+    // take. They are what keeps pasting into an open formatter working with
+    // quick navigation switched off.
+    for chord in ["cmd-v", "ctrl-v"] {
+        bindings.push(KeyBinding::new(
+            chord,
+            crate::json_formatter::PasteJson,
+            Some(quick_nav::NORMAL_MODE),
         ));
     }
     cx.bind_keys(bindings);
@@ -435,6 +447,24 @@ impl Layout {
         }
     }
 
+    /// `Cmd+V` / `Ctrl+V` in normal mode while the JSON formatter is the open
+    /// tool. Anything it does not take goes on to [`Self::quick_navigate`].
+    fn paste_json(
+        &mut self,
+        _: &crate::json_formatter::PasteJson,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let taken = self.active == Some(View::JsonFormatter)
+            && self
+                .panes
+                .json_formatter
+                .update(cx, |view, cx| view.paste(window, cx));
+        if !taken {
+            cx.propagate();
+        }
+    }
+
     /// The detectors whose tool the sidebar still lists.
     ///
     /// **A switched-off tool is not a paste target.** The user said they only
@@ -694,6 +724,7 @@ impl Render for Layout {
             // [`Layout::focus`].
             .key_context(quick_nav::KEY_CONTEXT)
             .track_focus(&self.focus)
+            .on_action(cx.listener(Self::paste_json))
             .on_action(cx.listener(Self::quick_navigate))
             .on_action(cx.listener(Self::leave_insert_mode))
             .on_action(cx.listener(Self::activate_section))
@@ -756,6 +787,39 @@ mod tests {
             Some(end) => &body[..end],
             None => body,
         }
+    }
+
+    /// Both bindings sit at normal mode's depth, so only registration order
+    /// puts the JSON formatter's paste in front of quick navigation's. The
+    /// other way round, `Cmd+V` in the formatter with quick navigation on
+    /// would never reach `Layout::paste_json`.
+    #[gpui_kit::test]
+    fn the_json_paste_is_tried_before_quick_navigation(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{Action as _, KeyBinding, KeyContext, Keystroke};
+
+        use crate::json_formatter::PasteJson;
+        use crate::quick_nav::{KEY_CONTEXT, NORMAL_MODE, QuickNavigate};
+
+        cx.update(|cx| {
+            // `main` runs `quick_nav::init` before `layout::init`.
+            cx.bind_keys([
+                KeyBinding::new("cmd-v", QuickNavigate, Some(NORMAL_MODE)),
+                KeyBinding::new("ctrl-v", QuickNavigate, Some(NORMAL_MODE)),
+            ]);
+            super::init(cx);
+
+            let keymap = cx.key_bindings();
+            let path = [
+                KeyContext::parse("Root").unwrap(),
+                KeyContext::parse(KEY_CONTEXT).unwrap(),
+            ];
+            for chord in ["cmd-v", "ctrl-v"] {
+                let typed = [Keystroke::parse(chord).unwrap()];
+                let (bindings, _) = keymap.borrow().bindings_for_input(&typed, &path);
+                let order: Vec<&str> = bindings.iter().map(|b| b.action().name()).collect();
+                assert_eq!(order, [PasteJson.name(), QuickNavigate.name()], "{chord}");
+            }
+        });
     }
 
     // ---- the section shortcuts --------------------------------------------

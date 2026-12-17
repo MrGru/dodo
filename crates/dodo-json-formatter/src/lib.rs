@@ -1,240 +1,249 @@
-//! dodo's JSON formatter tool, moved whole from `src/json_formatter.rs`.
+//! dodo's JSON formatter tool: a workspace of JSON tabs.
 //!
 //! The binary consumes [`JsonFormatter`] and aliases this crate back to
 //! `crate::json_formatter`, so its tool-table call site is unchanged.
+//!
+//! Tabs, their order, dragging them between groups, splitting and closing are
+//! all gpui-component's `DockArea`; this crate only supplies the panel
+//! ([`tab`]) and decides **where a pasted document lands**:
+//!
+//! - In an editor that has text, `Cmd+V` / `Ctrl+V` is the editor's own paste.
+//! - In an empty tab's editor, a JSON document fills that tab, formatted.
+//! - Outside any text input, a JSON document fills the focused tab if it is
+//!   empty and otherwise opens a new tab beside it.
+//! - Clipboard text that is not a JSON object or array is never claimed here.
+//!   It goes wherever it went before: the editor, quick navigation, or nowhere.
+//!
+//! Nothing is persisted. The dock entity lives as long as the tool's view, so
+//! tabs and splits survive switching tools and end with the process.
 
 use dodo_i18n as i18n;
 
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::highlighter::{Diagnostic, DiagnosticSeverity};
-use gpui_kit::component::input::{Editor, EditorState, Position};
-use gpui_kit::component::select::{Select, SelectState};
-use gpui_kit::component::{ActiveTheme, IndexPath, Sizable, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+mod tab;
+
+#[cfg(test)]
+mod tests;
+
+use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::dock::{
+    DockArea, DockLayout, DockPlacement, DockSkin, InsertTarget, PaneRef, PanelId, PanelStyle,
+    panel_handle,
+};
 use gpui_kit::*;
 
-use serde::Serialize as _;
+use crate::tab::JsonTab;
 
-use crate::i18n::{Language, LanguageExt, Str, json_formatter, shared, t};
+actions!(
+    json_formatter,
+    [
+        /// Open the clipboard's JSON document in a tab. Propagates when the
+        /// clipboard holds anything else.
+        PasteJson
+    ]
+);
 
-/// The indentation width options offered in the dropdown, in spaces.
-const INDENT_OPTIONS: [usize; 3] = [2, 3, 4];
+const KEY_CONTEXT: &str = "JsonFormatter";
 
-/// The JSON formatter view: a code editor plus a "Format" button and an
-/// indent-width dropdown. Formatting pretty-prints the editor contents in
-/// place; invalid JSON surfaces the parser error both as a message and as an
-/// inline diagnostic (wavy underline) at the offending location.
-///
-/// The error is kept as a [`Str`] rather than a rendered string so that it is
-/// re-translated when the language changes while it is on screen.
+/// Focus is inside this tool and in no text input. See `quick_nav`'s module
+/// doc in the binary for why `!Input` is the way to say the second half.
+const PASTE_CONTEXT: &str = "JsonFormatter && !Input";
+
+/// Registers the tool's paste bindings. Call after `gpui_kit::component::init`.
+pub fn init(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("cmd-v", PasteJson, Some(PASTE_CONTEXT)),
+        KeyBinding::new("ctrl-v", PasteJson, Some(PASTE_CONTEXT)),
+    ]);
+}
+
+/// Whether `text` is a JSON object or array. A bare `42` or `"word"` parses as
+/// JSON too, and is not something anybody means to open a tab for.
+fn is_json_document(text: &str) -> bool {
+    matches!(text.trim_start().as_bytes().first(), Some(b'{' | b'['))
+        && serde_json::from_str::<serde::de::IgnoredAny>(text).is_ok()
+}
+
+/// The JSON formatter tool: a dock of independent [`JsonTab`]s.
 pub struct JsonFormatter {
-    input: Entity<EditorState>,
-    indent: Entity<SelectState<Vec<SharedString>>>,
-    error: Option<Str>,
-    /// The language the editor placeholder and dropdown labels were built for.
-    /// Those live inside library state rather than being rebuilt every frame,
-    /// so [`Self::sync_language`] pushes new text into them when this goes stale.
-    language: Language,
+    dock: Entity<DockArea>,
+    /// Every open tab. The dock owns their arrangement; this is only for
+    /// finding the one a paste is aimed at. Never empty: the dock refuses to
+    /// close its last panel.
+    tabs: Vec<Entity<JsonTab>>,
+    /// The tab last displayed or clicked, for a paste arriving while focus is
+    /// outside every tab.
+    last: Option<WeakEntity<JsonTab>>,
+    next_number: usize,
+    focus: FocusHandle,
 }
 
 impl JsonFormatter {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let language = Language::current(cx);
-        let placeholder = t(json_formatter::Text::JsonPlaceholder, cx);
-        let input = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .language("json")
-                .placeholder(placeholder)
+        let (dock, skin) = DockSkin::dock_area("json-formatter", None, window, cx);
+        skin.set_panel_style(PanelStyle::TabBar, cx);
+        skin.set_close_button_visible(true, cx);
+        skin.set_toggle_button_visible(false, cx);
+
+        let mut this = Self {
+            dock,
+            tabs: Vec::new(),
+            last: None,
+            next_number: 1,
+            focus: cx.focus_handle(),
+        };
+        let first = this.build_tab(window, cx);
+        this.dock.update(cx, |dock, cx| {
+            let layout = DockLayout::tabs().panel_view(panel_handle(first), cx);
+            dock.set_center(layout, window, cx);
         });
-
-        let options = indent_options(cx);
-        let indent = cx.new(|cx| SelectState::new(options, Some(IndexPath::default()), window, cx));
-
-        Self {
-            input,
-            indent,
-            error: None,
-            language,
-        }
+        this
     }
 
-    /// Re-pushes the localized strings that library widgets hold internally.
-    /// Cheap and idempotent: it does nothing unless the language changed.
-    fn sync_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let language = Language::current(cx);
-        if language == self.language {
-            return;
-        }
-        self.language = language;
-
-        let placeholder = t(json_formatter::Text::JsonPlaceholder, cx);
-        self.input.update(cx, |state, cx| {
-            state.set_placeholder(placeholder, window, cx);
-        });
-
-        let options = indent_options(cx);
-        self.indent.update(cx, |state, cx| {
-            let selected = state.selected_index(cx);
-            state.set_items(options, window, cx);
-            // `set_items` swaps the item list but leaves the trigger showing the
-            // old item; re-selecting refreshes it from the new list.
-            state.set_selected_index(selected, window, cx);
-            cx.notify();
-        });
+    fn build_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<JsonTab> {
+        let number = self.next_number;
+        self.next_number += 1;
+        let workspace = cx.weak_entity();
+        let tab = cx.new(|cx| JsonTab::new(number, workspace, window, cx));
+        self.tabs.push(tab.clone());
+        tab
     }
 
-    /// Loads text into the editor and formats it in one act.
-    ///
-    /// Quick navigation's entry point (`quick_nav`): a pasted JSON document
-    /// should already be pretty-printed by the time the pane appears, because
-    /// arriving at a formatter that has not formatted anything is a jump that
-    /// did half the job. Invalid JSON still surfaces here exactly as it does
-    /// when the user presses Format — banner plus inline diagnostic — rather
-    /// than being silently dropped.
-    pub fn accept_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.input.update(cx, |state, cx| {
-            state.set_value(text, window, cx);
-            cx.notify();
-        });
-        self.format(window, cx);
-    }
-
-    /// The currently selected indent width in spaces (defaults to 2).
-    fn indent_width(&self, cx: &App) -> usize {
-        self.indent
-            .read(cx)
-            .selected_index(cx)
-            .and_then(|ip| INDENT_OPTIONS.get(ip.row).copied())
-            .unwrap_or(INDENT_OPTIONS[0])
-    }
-
-    fn pretty_print(value: &serde_json::Value, width: usize) -> String {
-        let indent = " ".repeat(width);
-        let formatter = serde_json::ser::PrettyFormatter::with_indent(indent.as_bytes());
-        let mut buf = Vec::new();
-        let mut ser = serde_json::Serializer::with_formatter(&mut buf, formatter);
-        // Serializing a `serde_json::Value` into a String is infallible.
-        value
-            .serialize(&mut ser)
-            .expect("serializing serde_json::Value cannot fail");
-        String::from_utf8(buf).expect("serde_json emits valid UTF-8")
-    }
-
-    fn format(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let source = self.input.read(cx).value().to_string();
-        let width = self.indent_width(cx);
-
-        match serde_json::from_str::<serde_json::Value>(&source) {
-            Ok(value) => {
-                let formatted = Self::pretty_print(&value, width);
-                self.error = None;
-                self.input.update(cx, |state, cx| {
-                    state.set_value(formatted, window, cx);
-                    if let Some(diagnostics) = state.diagnostics_mut() {
-                        diagnostics.clear();
+    /// Adds an empty tab to the tab group that holds `beside`, displayed.
+    fn new_tab(
+        &mut self,
+        beside: &Entity<JsonTab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<JsonTab> {
+        let tab = self.build_tab(window, cx);
+        let id = PanelId::from(tab.entity_id());
+        let beside = PanelId::from(beside.entity_id());
+        self.dock.update(cx, |dock, cx| {
+            let tree = dock.layout(DockPlacement::Center);
+            let group = tree.and_then(|tree| tree.find_panel_node(beside));
+            // `add_panel_view` can only add to the first group, so what that
+            // group displays is put back after the tab moves on to its own.
+            let mut first = None;
+            if let Some(tree) = tree {
+                tree.root().walk(&mut |node| {
+                    if let PaneRef::Tabs { panels, active_ix } = node.kind()
+                        && first.is_none()
+                    {
+                        first = Some((node.id(), panels.get(active_ix).copied()));
                     }
-                    cx.notify();
                 });
             }
-            Err(err) => {
-                // serde_json reports 1-based line/column; diagnostics use 0-based.
-                let line = (err.line().max(1) - 1) as u32;
-                let column = (err.column().max(1) - 1) as u32;
-                // `err`'s own wording is serde_json's, in English; the frame
-                // around it is ours and is translated.
-                let error = json_formatter::Text::InvalidJson {
-                    line: err.line(),
-                    column: err.column(),
-                    detail: err.to_string(),
+
+            dock.add_panel_view(
+                panel_handle(tab.clone()),
+                DockPlacement::Center,
+                None,
+                window,
+                cx,
+            );
+            if let (Some(node), Some((first, displayed))) = (group, first)
+                && node != first
+            {
+                let target = InsertTarget::Tabs {
+                    node,
+                    ix: None,
+                    activate: true,
                 };
-                let message = t(error.clone(), cx);
-                self.error = Some(error.into());
-
-                self.input.update(cx, |state, cx| {
-                    let text = state.text().clone();
-                    if let Some(diagnostics) = state.diagnostics_mut() {
-                        diagnostics.reset(&text);
-                        let start = Position::new(line, column);
-                        let end = Position::new(line, column.saturating_add(1));
-                        diagnostics.push(
-                            Diagnostic::new(start..end, message.clone())
-                                .with_severity(DiagnosticSeverity::Error),
-                        );
-                    }
-                    cx.notify();
-                });
+                dock.move_panel(id, target, window, cx);
+                if let Some(displayed) = displayed {
+                    dock.select_panel(displayed, window, cx);
+                }
             }
-        }
+        });
+        self.last = Some(tab.downgrade());
+        tab
+    }
 
-        cx.notify();
+    /// The tab bar's `+`. The new editor takes focus, ready to type or paste.
+    fn open_empty_tab(
+        &mut self,
+        beside: &Entity<JsonTab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab = self.new_tab(beside, window, cx);
+        let editor = tab.read(cx).input.focus_handle(cx);
+        window.focus(&editor, cx);
+    }
+
+    /// The focused tab, or the last one used when focus is elsewhere.
+    fn target(&self, window: &Window, cx: &App) -> Option<Entity<JsonTab>> {
+        let last = self.last.as_ref().and_then(WeakEntity::upgrade);
+        self.tabs
+            .iter()
+            .find(|tab| tab.read(cx).focus.contains_focused(window, cx))
+            .or_else(|| self.tabs.iter().find(|tab| Some(*tab) == last.as_ref()))
+            .or(self.tabs.first())
+            .cloned()
+    }
+
+    /// Loads `text` into the target tab if that is empty, else into a new tab
+    /// beside it, and formats it. Returns the tab that took it.
+    fn open_text(
+        &mut self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<JsonTab>> {
+        let target = self.target(window, cx)?;
+        let tab = if target.read(cx).is_empty(cx) {
+            let id = PanelId::from(target.entity_id());
+            self.dock
+                .update(cx, |dock, cx| dock.select_panel(id, window, cx));
+            target
+        } else {
+            self.new_tab(&target, window, cx)
+        };
+        tab.update(cx, |tab, cx| tab.load(text, window, cx));
+        Some(tab)
+    }
+
+    /// Quick navigation's entry point. Text routed here that does not parse
+    /// still opens, with the same banner and diagnostic Format would show.
+    pub fn accept_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_text(text, window, cx);
+    }
+
+    /// Takes the clipboard if it holds a JSON document. `false` leaves the
+    /// keystroke to whoever is next, so the caller should propagate it.
+    pub fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(text) = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .filter(|text| is_json_document(text))
+        else {
+            return false;
+        };
+        let Some(tab) = self.open_text(text, window, cx) else {
+            return false;
+        };
+        // The tab, not its editor: the next paste should open another tab.
+        let focus = tab.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        true
     }
 }
 
 impl Render for JsonFormatter {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_language(window, cx);
-
-        v_flex()
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
             .size_full()
-            .gap_3()
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        Button::new("format-json")
-                            .primary()
-                            .label(t(shared::Text::FormatButton, cx))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.format(window, cx);
-                            })),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .child(t(json_formatter::Text::IndentLabel, cx)),
-                    )
-                    .child(Select::new(&self.indent).small().w(px(120.))),
-            )
-            .when_some(
-                self.error.clone().map(|error| t(error, cx)),
-                |this, error| {
-                    this.child(
-                        div()
-                            .rounded(cx.theme().radius)
-                            .border_1()
-                            .border_color(cx.theme().danger)
-                            .bg(cx.theme().danger.opacity(0.1))
-                            .text_color(cx.theme().danger)
-                            .text_sm()
-                            .px_3()
-                            .py_2()
-                            .child(error),
-                    )
-                },
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        Editor::new(&self.input)
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .text_size(cx.theme().mono_font_size)
-                            .size_full(),
-                    ),
-            )
+            .overflow_hidden()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .key_context(KEY_CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &PasteJson, window, cx| {
+                if !this.paste(window, cx) {
+                    cx.propagate();
+                }
+            }))
+            .child(self.dock.clone())
     }
-}
-
-/// The indent-width dropdown labels in the active language, in `INDENT_OPTIONS`
-/// order so a row index still maps to a width.
-fn indent_options(cx: &App) -> Vec<SharedString> {
-    INDENT_OPTIONS
-        .iter()
-        .map(|n| t(json_formatter::Text::IndentSpaces(*n), cx))
-        .collect()
 }

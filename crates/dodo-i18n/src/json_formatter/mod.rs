@@ -15,6 +15,10 @@ pub enum Text {
     // JSON formatter.
     JsonPlaceholder,
     IndentLabel,
+    /// "JSON {number}" — a document tab's title.
+    TabTitle(usize),
+    /// Tooltip of the tab bar's `+` button.
+    NewTab,
     /// "{count} spaces" — the indent-width dropdown options.
     IndentSpaces(usize),
     /// serde_json's message is third-party English and is kept verbatim.

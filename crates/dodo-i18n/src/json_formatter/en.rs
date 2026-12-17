@@ -8,6 +8,8 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
     match text {
         Text::JsonPlaceholder => "Paste JSON here, then click Format.".into(),
         Text::IndentLabel => "Indent:".into(),
+        Text::TabTitle(number) => format!("JSON {number}").into(),
+        Text::NewTab => "New tab".into(),
         Text::IndentSpaces(count) => format!("{count} spaces").into(),
         Text::InvalidJson {
             line,

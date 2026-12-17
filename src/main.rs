@@ -332,6 +332,7 @@ fn main() {
         // Binds Cmd/Ctrl+1..9 to the sidebar section switch. Same
         // post-`gpui_kit::component::init` ordering as the others so it wins the
         // key-binding tie.
+        json_formatter::init(cx);
         layout::init(cx);
         // Installs the session global and the quit-time flush of
         // `session.json`. It reads nothing here — the read is awaited below,

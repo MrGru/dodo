@@ -53,6 +53,7 @@ fn main() {
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx| {
             gpui_kit::component::init(cx);
+            dodo_json_formatter::init(cx);
             cx.activate(true);
 
             let options = WindowOptions {
