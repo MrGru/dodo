@@ -1,19 +1,26 @@
-//! Tabs and the paste rule, on a GPUI test window.
+//! Tabs, the paste rule, closing and persistence, on a GPUI test window.
 //!
 //! One constraint shapes these: a test window cannot *draw* a focused text
 //! input on macOS, so a test that focuses an editor asserts and blurs inside
 //! the same `update`, before a frame can happen.
 
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use gpui_kit::component::dock::{BasePanel as _, DockPlacement, PaneRef, PanelId};
-use gpui_kit::component::{IndexPath, Placement};
+use gpui_kit::component::{IndexPath, Placement, Root, WindowExt as _};
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, Focusable as _, IntoElement,
-    KeyBindingContextPredicate, KeyContext, ParentElement as _, Render, Styled as _,
+    KeyBindingContextPredicate, KeyContext, Modifiers, ParentElement as _, Render, Styled as _,
     TestAppContext, VisualTestContext, Window, div,
 };
 
-use crate::tab::JsonTab;
-use crate::{JsonFormatter, PASTE_CONTEXT, is_json_document};
+use crate::i18n::{Language, LanguageExt as _};
+use crate::persist;
+use crate::tab::{JsonTab, close_label};
+use crate::{JsonFormatter, PASTE_CONTEXT, SAVE_DELAY, is_json_document};
 
 /// Stands in for dodo's main pane, which draws the active tool and nothing
 /// else.
@@ -53,6 +60,38 @@ fn mount(cx: &mut TestAppContext) -> (Entity<Shell>, Entity<JsonFormatter>, Visu
     let formatter = cx.read(|cx| shell.read(cx).formatter.clone());
     cx.run_until_parked();
     (shell, formatter, cx)
+}
+
+/// [`mount`] under the library's `Root`, which is what draws dialogs.
+fn mount_rooted(cx: &mut TestAppContext) -> (Entity<JsonFormatter>, VisualTestContext) {
+    cx.update(|cx| {
+        gpui_kit::component::init(cx);
+        crate::init(cx);
+    });
+    let built = Rc::new(RefCell::new(None));
+    let out = built.clone();
+    let opening = cx.update(|cx| {
+        cx.open_window(Default::default(), move |window, cx| {
+            let formatter = cx.new(|cx| JsonFormatter::new(window, cx));
+            *out.borrow_mut() = Some(formatter.clone());
+            let shell = cx.new(|_| Shell {
+                formatter,
+                showing: true,
+            });
+            cx.new(|cx| Root::new(shell, window, cx))
+        })
+    });
+    let window = cx.foreground_executor().block_test(opening).unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let formatter = built.borrow().clone().unwrap();
+    settle(&mut cx);
+    (formatter, cx)
+}
+
+fn settle(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.run_until_parked();
 }
 
 fn tabs(formatter: &Entity<JsonFormatter>, cx: &mut VisualTestContext) -> Vec<Entity<JsonTab>> {
@@ -341,10 +380,14 @@ fn closing_a_tab_leaves_the_others(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_dock_will_not_close_the_last_tab(cx: &mut TestAppContext) {
+fn the_last_tab_will_not_close(cx: &mut TestAppContext) {
     let (_, formatter, mut cx) = mount(cx);
     let only = tabs(&formatter, &mut cx)[0].clone();
-    cx.read(|cx| assert!(only.read(cx).closable(cx)));
+    cx.update(|window, cx| {
+        formatter.update(cx, |formatter, cx| {
+            formatter.request_close(&only, window, cx);
+        });
+    });
     cx.update(|window, cx| {
         let focus = only.read(cx).focus.clone();
         window.focus(&focus, cx);
@@ -417,4 +460,409 @@ fn tabs_and_splits_survive_a_tool_switch(cx: &mut TestAppContext) {
         let selected = third.read(cx).indent.read(cx).selected_index(cx);
         assert_eq!(selected.map(|ix| ix.row), Some(1));
     });
+}
+
+fn request_close(
+    formatter: &Entity<JsonFormatter>,
+    tab: &Entity<JsonTab>,
+    cx: &mut VisualTestContext,
+) {
+    cx.update(|window, cx| {
+        formatter.update(cx, |formatter, cx| formatter.request_close(tab, window, cx));
+    });
+    settle(cx);
+}
+
+fn asking(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| window.has_active_dialog(cx))
+}
+
+#[gpui_kit::test]
+fn closing_a_tab_with_text_asks_first_and_cancel_keeps_it(cx: &mut TestAppContext) {
+    let (formatter, mut cx) = mount_rooted(cx);
+    let first = tabs(&formatter, &mut cx)[0].clone();
+    let second = add_tab(&formatter, &first, &mut cx);
+    type_into(&second, "[2]", &mut cx);
+
+    request_close(&formatter, &second, &mut cx);
+    assert!(asking(&mut cx));
+    assert_eq!(tabs(&formatter, &mut cx).len(), 2, "nothing closed yet");
+
+    cx.simulate_keystrokes("escape");
+    settle(&mut cx);
+    assert!(!asking(&mut cx));
+    assert_eq!(tabs(&formatter, &mut cx), [first.clone(), second.clone()]);
+    assert_eq!(text(&second, &mut cx), "[2]");
+
+    request_close(&formatter, &second, &mut cx);
+    assert!(asking(&mut cx));
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert_eq!(tabs(&formatter, &mut cx), std::slice::from_ref(&first));
+    assert_eq!(
+        groups(&formatter, &mut cx),
+        [(vec![id(&first)], id(&first))]
+    );
+}
+
+#[gpui_kit::test]
+fn closing_an_empty_tab_does_not_ask(cx: &mut TestAppContext) {
+    let (formatter, mut cx) = mount_rooted(cx);
+    let first = tabs(&formatter, &mut cx)[0].clone();
+    let second = add_tab(&formatter, &first, &mut cx);
+    type_into(&second, " \n ", &mut cx);
+
+    request_close(&formatter, &second, &mut cx);
+    assert!(!asking(&mut cx));
+    assert_eq!(tabs(&formatter, &mut cx), [first]);
+}
+
+#[gpui_kit::test]
+fn the_tabs_x_goes_through_the_confirmation(cx: &mut TestAppContext) {
+    let (formatter, mut cx) = mount_rooted(cx);
+    let first = tabs(&formatter, &mut cx)[0].clone();
+    assert!(
+        cx.debug_bounds("json-tab-close-1").is_none(),
+        "the only tab offers no X"
+    );
+    let second = add_tab(&formatter, &first, &mut cx);
+    type_into(&second, "[2]", &mut cx);
+    cx.update(|_, cx| cx.refresh_windows());
+    settle(&mut cx);
+
+    let x = cx.debug_bounds("json-tab-close-2").expect("an X is drawn");
+    cx.simulate_click(x.center(), Modifiers::none());
+    settle(&mut cx);
+    assert!(asking(&mut cx));
+    assert_eq!(tabs(&formatter, &mut cx).len(), 2);
+}
+
+#[gpui_kit::test]
+fn the_menus_close_goes_through_the_confirmation(cx: &mut TestAppContext) {
+    let (formatter, mut cx) = mount_rooted(cx);
+    let first = tabs(&formatter, &mut cx)[0].clone();
+    let second = add_tab(&formatter, &first, &mut cx);
+    type_into(&second, "[2]", &mut cx);
+    cx.update(|_, cx| cx.refresh_windows());
+    settle(&mut cx);
+
+    let menu = cx
+        .debug_bounds("dock-tab-bar-menu-button")
+        .expect("the panel's own entry gives the tab bar a menu");
+    cx.simulate_click(menu.center(), Modifiers::none());
+    settle(&mut cx);
+    cx.simulate_keystrokes("down");
+    settle(&mut cx);
+    cx.simulate_keystrokes("enter");
+    settle(&mut cx);
+    assert!(asking(&mut cx));
+    assert_eq!(tabs(&formatter, &mut cx).len(), 2);
+}
+
+/// The dock's own close paths speak English and ask nothing, so they stay off.
+#[gpui_kit::test]
+fn the_docks_own_close_is_withdrawn(cx: &mut TestAppContext) {
+    let (_, formatter, mut cx) = mount(cx);
+    let first = tabs(&formatter, &mut cx)[0].clone();
+    let second = add_tab(&formatter, &first, &mut cx);
+    cx.read(|cx| assert!(!second.read(cx).closable(cx)));
+    cx.update(|window, cx| {
+        let focus = second.read(cx).focus.clone();
+        window.focus(&focus, cx);
+    });
+    cx.run_until_parked();
+    cx.dispatch_action(gpui_kit::component::dock::ClosePanel);
+    cx.run_until_parked();
+    assert_eq!(tabs(&formatter, &mut cx), [first, second]);
+}
+
+#[gpui_kit::test]
+fn the_close_label_follows_the_language(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Language::English.set(cx);
+        assert_eq!(close_label(cx), "Close");
+        Language::Vietnamese.set(cx);
+        assert_eq!(close_label(cx), "Đóng");
+    });
+}
+
+/// A `json-formatter.json` in a directory of its own, removed on drop.
+struct TempFile(PathBuf);
+
+impl TempFile {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let directory = std::env::temp_dir().join(format!(
+            "dodo-json-tabs-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        Self(directory.join("json-formatter.json"))
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        _ = std::fs::remove_dir_all(self.0.parent().unwrap());
+    }
+}
+
+fn set_indent_row(tab: &Entity<JsonTab>, row: usize, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        let indent = tab.read(cx).indent.clone();
+        indent.update(cx, |state, cx| {
+            state.set_selected_index(Some(IndexPath::default().row(row)), window, cx);
+        });
+    });
+}
+
+/// What a restart must preserve, in layout order: each group's tabs with their
+/// text and indent row, and which one the group displays.
+type Snapshot = Vec<(Vec<(String, Option<usize>)>, usize)>;
+
+fn snapshot(formatter: &Entity<JsonFormatter>, cx: &mut VisualTestContext) -> Snapshot {
+    let groups = groups(formatter, cx);
+    let open = tabs(formatter, cx);
+    let describe = |panel: &PanelId, cx: &mut VisualTestContext| {
+        let tab = open.iter().find(|tab| id(tab) == *panel).unwrap();
+        let row = cx.read(|cx| tab.read(cx).indent.read(cx).selected_index(cx));
+        (text(tab, cx), row.map(|ix| ix.row))
+    };
+    groups
+        .iter()
+        .map(|(panels, displayed)| {
+            (
+                panels.iter().map(|panel| describe(panel, cx)).collect(),
+                panels.iter().position(|panel| panel == displayed).unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// The split tree with its axes, without the pixel sizes.
+fn shape(path: &Path) -> String {
+    use gpui_kit::component::dock::{PanelInfo, PanelState};
+    fn walk(state: &PanelState) -> String {
+        let inner: Vec<String> = state.children.iter().map(walk).collect();
+        match &state.info {
+            PanelInfo::Stack { axis, .. } => format!("split{axis}({})", inner.join(" ")),
+            PanelInfo::Tabs { .. } => format!("tabs({})", inner.join(" ")),
+            PanelInfo::Panel(info) => info["number"].to_string(),
+        }
+    }
+    let (state, _) = persist::read(path);
+    walk(&state.expect("a usable file").center)
+}
+
+#[gpui_kit::test]
+fn tabs_text_settings_and_splits_come_back_after_a_restart(cx: &mut TestAppContext) {
+    let file = TempFile::new();
+    cx.update(|cx| persist::load_now(&file.0, cx));
+    let (_, formatter, mut first_run) = mount(cx);
+    let first = tabs(&formatter, &mut first_run)[0].clone();
+    let second = add_tab(&formatter, &first, &mut first_run);
+    let third = add_tab(&formatter, &first, &mut first_run);
+    let fourth = add_tab(&formatter, &first, &mut first_run);
+    split(&formatter, &second, Placement::Right, &mut first_run);
+    split(&formatter, &third, Placement::Bottom, &mut first_run);
+    type_into(&first, "[1]", &mut first_run);
+    type_into(&second, "{\"tiếng\": \"Việt\"}", &mut first_run);
+    type_into(&third, "not json at all\nsecond line", &mut first_run);
+    set_indent_row(&third, 2, &mut first_run);
+    first_run.update(|window, cx| {
+        fourth.update(cx, |tab, cx| tab.load("[4]".to_string(), window, cx));
+    });
+    first_run.run_until_parked();
+    first_run.executor().advance_clock(SAVE_DELAY * 2);
+    first_run.run_until_parked();
+
+    let before = snapshot(&formatter, &mut first_run);
+    assert_eq!(before.len(), 3);
+    let saved_shape = shape(&file.0);
+
+    // A new process: the store is read from the file again, into new entities.
+    first_run.update(|_, cx| persist::load_now(&file.0, cx));
+    let (_, restored, mut second_run) = mount(cx);
+    assert_eq!(snapshot(&restored, &mut second_run), before);
+    second_run.read(|cx| assert_eq!(restored.read(cx).next_number, 5));
+
+    let state = second_run.read(|cx| restored.read(cx).dock.read(cx).dump(cx));
+    second_run.update(|_, cx| {
+        if let Some(write) = persist::save(state, cx) {
+            write.detach();
+        }
+    });
+    second_run.run_until_parked();
+    assert_eq!(shape(&file.0), saved_shape);
+}
+
+#[gpui_kit::test]
+fn typing_is_written_only_after_a_pause(cx: &mut TestAppContext) {
+    let file = TempFile::new();
+    cx.update(|cx| persist::load_now(&file.0, cx));
+    let (_, formatter, mut cx) = mount(cx);
+    cx.executor().advance_clock(SAVE_DELAY * 2);
+    cx.run_until_parked();
+    _ = std::fs::remove_file(&file.0);
+
+    let tab = tabs(&formatter, &mut cx)[0].clone();
+    cx.update(|window, cx| {
+        let input = tab.read(cx).input.clone();
+        input.update(cx, |state, cx| state.insert("[1", window, cx));
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(SAVE_DELAY / 2);
+    cx.run_until_parked();
+    assert!(!file.0.exists(), "no write while the pause is too short");
+
+    cx.executor().advance_clock(SAVE_DELAY);
+    cx.run_until_parked();
+    let (state, _) = persist::read(&file.0);
+    let saved = serde_json::to_string(&state.unwrap()).unwrap();
+    assert!(saved.contains("[1"), "{saved}");
+}
+
+#[gpui_kit::test]
+fn quitting_inside_the_pause_still_saves(cx: &mut TestAppContext) {
+    let file = TempFile::new();
+    cx.update(|cx| persist::load_now(&file.0, cx));
+    let (_, formatter, mut window) = mount(cx);
+    let tab = tabs(&formatter, &mut window)[0].clone();
+    type_into(&tab, "[\"last words\"]", &mut window);
+
+    cx.quit();
+    let (state, _) = persist::read(&file.0);
+    let saved = serde_json::to_string(&state.expect("written at quit")).unwrap();
+    assert!(saved.contains("last words"), "{saved}");
+}
+
+#[test]
+fn a_missing_file_is_no_tabs_and_may_be_written() {
+    let file = TempFile::new();
+    assert_eq!(persist::read(&file.0), (None, true));
+}
+
+#[test]
+fn a_corrupt_or_older_file_is_moved_aside() {
+    let tab = r#"{"panel_name":"JsonTab","children":[],"info":{"panel":{"number":1,"indent":2}}}"#;
+    let stranger = r#"{"panel_name":"Other","children":[],"info":{"panel":null}}"#;
+    let group = |children: &str, active: usize| {
+        format!(
+            r#"{{"version":1,"dock":{{"center":{{"panel_name":"TabPanel","children":[{children}],"info":{{"tabs":{{"active_index":{active}}}}}}}}}}}"#
+        )
+    };
+    let file = TempFile::new();
+    std::fs::write(&file.0, group(tab, 0)).unwrap();
+    assert!(persist::read(&file.0).0.is_some(), "the control case");
+
+    for bad in [
+        String::new(),
+        "not json".to_string(),
+        "{}".to_string(),
+        r#"{"version":1}"#.to_string(),
+        group(tab, 0).replace(r#""version":1"#, r#""version":0"#),
+        group(tab, 0).replace(r#""version":1,"#, ""),
+        group(tab, 9),
+        group("", 0),
+        group(stranger, 0),
+        group(&tab.replace(r#""number":1,"#, ""), 0),
+    ] {
+        std::fs::write(&file.0, &bad).unwrap();
+        assert_eq!(persist::read(&file.0), (None, true), "{bad}");
+        assert!(!file.0.exists(), "{bad}");
+        let kept = std::fs::read_to_string(file.0.with_extension("json.bak")).unwrap();
+        assert_eq!(kept, bad);
+    }
+}
+
+#[gpui_kit::test]
+fn a_corrupt_file_opens_one_empty_tab(cx: &mut TestAppContext) {
+    let file = TempFile::new();
+    std::fs::write(&file.0, "{ truncated").unwrap();
+    cx.update(|cx| persist::load_now(&file.0, cx));
+    let (_, formatter, mut cx) = mount(cx);
+    assert_eq!(
+        snapshot(&formatter, &mut cx),
+        [(vec![(String::new(), Some(0))], 0)]
+    );
+}
+
+#[gpui_kit::test]
+fn a_file_from_a_newer_dodo_is_never_touched(cx: &mut TestAppContext) {
+    let file = TempFile::new();
+    let newer = r#"{"version":99,"something":"else"}"#;
+    std::fs::write(&file.0, newer).unwrap();
+    cx.update(|cx| persist::load_now(&file.0, cx));
+    let (_, formatter, mut window) = mount(cx);
+    let tab = tabs(&formatter, &mut window)[0].clone();
+    type_into(&tab, "[1]", &mut window);
+
+    cx.quit();
+    assert_eq!(std::fs::read_to_string(&file.0).unwrap(), newer);
+}
+
+#[gpui_kit::test]
+fn a_document_over_the_limit_is_left_out_and_says_so(cx: &mut TestAppContext) {
+    let file = TempFile::new();
+    cx.update(|cx| persist::load_now(&file.0, cx));
+    let (_, formatter, mut first_run) = mount(cx);
+    let first = tabs(&formatter, &mut first_run)[0].clone();
+    let second = add_tab(&formatter, &first, &mut first_run);
+    type_into(
+        &first,
+        &"x\n".repeat(persist::MAX_TAB_BYTES / 2 + 1),
+        &mut first_run,
+    );
+    type_into(&second, "[2]", &mut first_run);
+
+    let state = first_run.read(|cx| formatter.read(cx).dock.read(cx).dump(cx));
+    first_run.update(|_, cx| persist::save(state, cx).unwrap().detach());
+    first_run.run_until_parked();
+    assert!(std::fs::metadata(&file.0).unwrap().len() < 4096);
+
+    first_run.update(|_, cx| persist::load_now(&file.0, cx));
+    let (_, restored, mut second_run) = mount(cx);
+    let open = tabs(&restored, &mut second_run);
+    assert_eq!(text(&open[0], &mut second_run), "");
+    assert_eq!(text(&open[1], &mut second_run), "[2]");
+    second_run.read(|cx| {
+        assert!(open[0].read(cx).error.is_some());
+        assert!(open[1].read(cx).error.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn text_past_the_total_limit_is_left_out(cx: &mut TestAppContext) {
+    use gpui_kit::component::dock::{DockAreaState, PanelInfo, PanelState};
+    let file = TempFile::new();
+    let size = persist::MAX_TOTAL_BYTES / 4;
+    let mut center = PanelState::new("TabPanel");
+    center.info = PanelInfo::tabs(0);
+    for number in 1..=5 {
+        let mut tab = PanelState::new("JsonTab");
+        tab.info = PanelInfo::panel(serde_json::json!({
+            "number": number, "indent": 2, "text": "x".repeat(size),
+        }));
+        center.add_child(tab);
+    }
+    let dock = DockAreaState {
+        center,
+        ..Default::default()
+    };
+    let write = cx.update(|cx| {
+        persist::load_now(&file.0, cx);
+        persist::save(dock, cx).unwrap()
+    });
+    cx.foreground_executor().block_test(write);
+
+    let kept = persist::read(&file.0).0.unwrap().center.children;
+    let lengths: Vec<usize> = kept
+        .iter()
+        .map(|tab| match &tab.info {
+            PanelInfo::Panel(info) => info["text"].as_str().unwrap().len(),
+            _ => unreachable!(),
+        })
+        .collect();
+    assert_eq!(lengths, [size, size, size, size, 0]);
 }

@@ -377,6 +377,8 @@ fn main() {
             // unreadable one leaves every default exactly as it was before
             // session restoration existed.
             session::load(cx).await;
+            // Read here too: the JSON formatter restores its tabs as it is built.
+            json_formatter::load(paths::data_dir().join("json-formatter.json"), cx).await;
             // Input-method settings are loaded before its platform listener starts.
             input_method::load(cx).await;
 

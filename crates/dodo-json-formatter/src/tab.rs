@@ -2,10 +2,13 @@
 //! a panel in the workspace's dock.
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent, TabGroup};
+use gpui_kit::component::dock::{
+    BasePanel, Panel, PanelControl, PanelEvent, PanelInfo, PanelState, TabGroup,
+};
 use gpui_kit::component::highlighter::{Diagnostic, DiagnosticSeverity};
-use gpui_kit::component::input::{Editor, EditorState, Paste, Position};
-use gpui_kit::component::select::{Select, SelectState};
+use gpui_kit::component::input::{Editor, EditorState, InputEvent, Paste, Position};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::{ActiveTheme, IconName, IndexPath, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -13,7 +16,8 @@ use gpui_kit::*;
 use serde::Serialize as _;
 
 use crate::i18n::{Language, LanguageExt, Str, json_formatter, shared, t};
-use crate::{JsonFormatter, is_json_document};
+use crate::persist::{MAX_TAB_BYTES, TAB_PANEL};
+use crate::{JsonFormatter, TabData, is_json_document};
 
 /// The indentation width options offered in the dropdown, in spaces.
 const INDENT_OPTIONS: [usize; 3] = [2, 3, 4];
@@ -27,19 +31,40 @@ const INDENT_OPTIONS: [usize; 3] = [2, 3, 4];
 /// re-translated when the language changes while it is on screen.
 pub(crate) struct JsonTab {
     /// The "3" of "JSON 3".
-    number: usize,
-    workspace: WeakEntity<JsonFormatter>,
+    pub(crate) number: usize,
+    pub(crate) workspace: WeakEntity<JsonFormatter>,
     /// The tab's own focus, deliberately not the editor's: selecting a tab
     /// focuses this, which leaves `Cmd+V` outside any text input and so free
     /// to open a new tab. The editor takes focus when it is clicked.
     pub(crate) focus: FocusHandle,
     pub(crate) input: Entity<EditorState>,
     pub(crate) indent: Entity<SelectState<Vec<SharedString>>>,
-    error: Option<Str>,
+    pub(crate) error: Option<Str>,
     /// The language the editor placeholder and dropdown labels were built for.
     /// Those live inside library state rather than being rebuilt every frame,
     /// so [`Self::sync_language`] pushes new text into them when this goes stale.
     language: Language,
+    _subscriptions: [Subscription; 2],
+}
+
+/// A restored panel's saved state. `persist::read` has already refused a file
+/// where this would not parse, so the fallback is an empty tab.
+pub(crate) fn data_from(info: &PanelInfo) -> TabData {
+    let parsed = match info {
+        PanelInfo::Panel(value) => serde_json::from_value(value.clone()).ok(),
+        _ => None,
+    };
+    parsed.unwrap_or(TabData {
+        number: 1,
+        indent: INDENT_OPTIONS[0],
+        text: String::new(),
+        too_large: false,
+    })
+}
+
+/// The label of both ways to close a tab: the X and the menu entry.
+pub(crate) fn close_label(cx: &App) -> SharedString {
+    t(json_formatter::Text::CloseTab, cx)
 }
 
 impl JsonTab {
@@ -60,6 +85,19 @@ impl JsonTab {
         let options = indent_options(cx);
         let indent = cx.new(|cx| SelectState::new(options, Some(IndexPath::default()), window, cx));
 
+        // `set_value` emits neither, so loading and formatting mark their own.
+        let subscriptions = [
+            cx.subscribe(&input, |this: &mut Self, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.changed(cx);
+                }
+            }),
+            cx.subscribe(
+                &indent,
+                |this: &mut Self, _, _: &SelectEvent<Vec<SharedString>>, cx| this.changed(cx),
+            ),
+        ];
+
         Self {
             number,
             workspace,
@@ -68,7 +106,63 @@ impl JsonTab {
             indent,
             error: None,
             language,
+            _subscriptions: subscriptions,
         }
+    }
+
+    /// A tab as it was saved. The workspace fills in `workspace` once the dock
+    /// has finished loading.
+    pub(crate) fn restore(data: TabData, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new(data.number, WeakEntity::new_invalid(), window, cx);
+        if let Some(row) = INDENT_OPTIONS
+            .iter()
+            .position(|width| *width == data.indent)
+        {
+            this.indent.update(cx, |state, cx| {
+                state.set_selected_index(Some(IndexPath::default().row(row)), window, cx);
+            });
+        }
+        this.input.update(cx, |state, cx| {
+            state.set_value(data.text, window, cx);
+        });
+        if data.too_large {
+            this.error = Some(json_formatter::Text::TooLargeToKeep.into());
+        }
+        this
+    }
+
+    /// Something that is saved has changed.
+    fn changed(&self, cx: &mut Context<Self>) {
+        let workspace = self.workspace.clone();
+        // Deferred: the workspace may be the one updating us.
+        cx.defer(move |cx| {
+            _ = workspace.update(cx, |workspace, cx| workspace.schedule_save(cx));
+        });
+    }
+
+    /// Asks the workspace to close this tab.
+    fn request_close(
+        workspace: &WeakEntity<JsonFormatter>,
+        tab: &WeakEntity<Self>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (workspace, tab) = (workspace.clone(), tab.clone());
+        // Deferred: the workspace reads every tab, this one included.
+        window.defer(cx, move |window, cx| {
+            let Some(tab) = tab.upgrade() else {
+                return;
+            };
+            _ = workspace.update(cx, |workspace, cx| {
+                workspace.request_close(&tab, window, cx);
+            });
+        });
+    }
+
+    fn offers_close(&self, cx: &App) -> bool {
+        self.workspace
+            .upgrade()
+            .is_some_and(|workspace| workspace.read(cx).tabs.len() > 1)
     }
 
     /// Re-pushes the localized strings that library widgets hold internally.
@@ -160,6 +254,7 @@ impl JsonTab {
     }
 
     pub(crate) fn format(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.changed(cx);
         let source = self.input.read(cx).value().to_string();
         let width = self.indent_width(cx);
 
@@ -221,7 +316,35 @@ impl JsonTab {
 
 impl BasePanel for JsonTab {
     fn panel_name(&self) -> &'static str {
-        "JsonTab"
+        TAB_PANEL
+    }
+
+    /// Never, as far as the dock is concerned: see the crate doc.
+    fn closable(&self, _: &App) -> bool {
+        false
+    }
+
+    fn dump(&self, cx: &App) -> PanelState {
+        let text = self.input.read(cx).text();
+        let too_large = text.len() > MAX_TAB_BYTES;
+        let data = TabData {
+            number: self.number,
+            indent: self.indent_width(cx),
+            text: if too_large {
+                String::new()
+            } else {
+                text.to_string()
+            },
+            // An over-limit tab restores empty; it stays marked until it is
+            // given text again, or a second restart would drop the notice.
+            too_large: too_large
+                || (text.len() == 0
+                    && self.error == Some(json_formatter::Text::TooLargeToKeep.into())),
+        };
+        PanelState {
+            info: PanelInfo::panel(serde_json::to_value(data).unwrap_or_default()),
+            ..PanelState::new(TAB_PANEL)
+        }
     }
 
     fn zoomable(&self, _: &App) -> bool {
@@ -253,7 +376,55 @@ impl BasePanel for JsonTab {
 
 impl Panel for JsonTab {
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        t(json_formatter::Text::TabTitle(self.number), cx)
+        let (workspace, tab) = (self.workspace.clone(), cx.weak_entity());
+        let offers_close = self.offers_close(cx);
+        h_flex()
+            .id(("json-tab-title", self.number))
+            .items_center()
+            .gap_2()
+            .child(t(json_formatter::Text::TabTitle(self.number), cx))
+            .when(offers_close, |this| {
+                let (aux_workspace, aux_tab) = (workspace.clone(), tab.clone());
+                this.on_aux_click(move |event, window, cx| {
+                    if event.is_middle_click() {
+                        cx.stop_propagation();
+                        Self::request_close(&aux_workspace, &aux_tab, window, cx);
+                    }
+                })
+                .child(
+                    Button::new(("close-json-tab", self.number))
+                        .icon(IconName::Close)
+                        .accessibility_label(close_label(cx))
+                        .debug_selector({
+                            let number = self.number;
+                            move || format!("json-tab-close-{number}")
+                        })
+                        .xsmall()
+                        .ghost()
+                        .tab_stop(false)
+                        .on_click(move |_, window, cx| {
+                            // Closing must not also select the tab.
+                            cx.stop_propagation();
+                            Self::request_close(&workspace, &tab, window, cx);
+                        }),
+                )
+            })
+    }
+
+    fn dropdown_menu(
+        &mut self,
+        menu: PopupMenu,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> PopupMenu {
+        if !self.offers_close(cx) {
+            return menu;
+        }
+        let (workspace, tab) = (self.workspace.clone(), cx.weak_entity());
+        menu.item(
+            PopupMenuItem::new(close_label(cx))
+                .on_click(move |_, window, cx| Self::request_close(&workspace, &tab, window, cx)),
+        )
     }
 
     fn zoom_control(&self, _: &App) -> Option<PanelControl> {

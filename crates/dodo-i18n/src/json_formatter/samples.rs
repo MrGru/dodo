@@ -12,6 +12,11 @@ samples! {
     plain IndentLabel;
     term TabTitle(NUMBER);
     plain NewTab;
+    plain CloseTab;
+    with CloseTabTitle(NUMBER) [NUMBER_TEXT];
+    plain CloseTabMessage;
+    plain Cancel;
+    plain TooLargeToKeep;
     with IndentSpaces(NUMBER) [NUMBER_TEXT];
     with InvalidJson { line: NUMBER, column: 77, detail: DETAIL.into() } [NUMBER_TEXT, "77", DETAIL];
 }

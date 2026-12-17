@@ -10,6 +10,11 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::IndentLabel => "Indent:".into(),
         Text::TabTitle(number) => format!("JSON {number}").into(),
         Text::NewTab => "New tab".into(),
+        Text::CloseTab => "Close".into(),
+        Text::CloseTabTitle(number) => format!("Close JSON {number}?").into(),
+        Text::CloseTabMessage => "The text in this tab will be discarded.".into(),
+        Text::Cancel => "Cancel".into(),
+        Text::TooLargeToKeep => "This document was too large to keep when Dodo was closed.".into(),
         Text::IndentSpaces(count) => format!("{count} spaces").into(),
         Text::InvalidJson {
             line,
