@@ -20,3 +20,4 @@ pub mod scan_root;
 pub mod scan_state;
 pub mod scanner;
 pub mod selection;
+pub mod storage_health;

@@ -8,6 +8,7 @@ use crate::core::report::{CategoryScanResult, CleanupReport, ScanCompleteness};
 use crate::core::risk::ItemCapability;
 use crate::core::scan_state::ScanState;
 use crate::core::selection::selected_by_default_ids;
+use crate::core::storage_health::StorageBreakdown;
 
 /// Everything one category's own scan/selection/cleanup can be doing, kept
 /// apart from every other category's — see the module doc on
@@ -51,9 +52,17 @@ pub struct CategoryState {
     /// [`Self::result_revision`] so ticking one checkbox on a 50,000-item
     /// result re-copies the selection alone and never the items.
     selection_revision: u64,
+    /// [`Self::result`]'s items split into the Storage Health tiers.
+    /// Recomputed wherever `result_revision` is bumped — the same mutations
+    /// — so a frame reads it instead of walking the items.
+    breakdown: StorageBreakdown,
 }
 
 impl CategoryState {
+    pub fn breakdown(&self) -> StorageBreakdown {
+        self.breakdown
+    }
+
     pub fn scan_state(&self) -> ScanState {
         self.scan_state
     }
@@ -215,6 +224,17 @@ impl CleanerState {
             .expect("every CleanerCategory has a seeded CategoryState")
     }
 
+    /// Every category's [`CategoryState::breakdown`] summed — the Storage
+    /// Health hero's figures — or `None` while no category holds a result,
+    /// which the hero draws as "nothing scanned yet" rather than as zero.
+    pub fn storage_health(&self) -> Option<StorageBreakdown> {
+        self.categories
+            .values()
+            .filter(|state| state.result.is_some())
+            .map(CategoryState::breakdown)
+            .reduce(StorageBreakdown::plus)
+    }
+
     fn category_mut(&mut self, category: CleanerCategory) -> &mut CategoryState {
         self.categories
             .get_mut(&category)
@@ -266,6 +286,7 @@ impl CleanerState {
                 state.scan_state =
                     ScanState::from_outcome(cancelled, had_error, partial, has_warnings);
                 state.selected_items = selected_by_default_ids(&result.items);
+                state.breakdown = StorageBreakdown::of(&result.items);
                 state.result = Some(result);
                 state.result_revision += 1;
                 state.selection_revision += 1;
@@ -337,6 +358,9 @@ impl CleanerState {
                 result.items.retain(|item| item.id != success.id);
             }
         }
+        if let Some(result) = state.result.as_ref() {
+            state.breakdown = StorageBreakdown::of(&result.items);
+        }
         state.cleanup_report = Some(report);
     }
 
@@ -349,6 +373,7 @@ impl CleanerState {
         let state = self.category_mut(category);
         if let Some(result) = state.result.as_mut() {
             result.items.retain(|item| item.id != id);
+            state.breakdown = StorageBreakdown::of(&result.items);
         }
         state.selected_items.remove(&id);
         state.result_revision += 1;
@@ -651,6 +676,28 @@ mod tests {
     }
 
     #[test]
+    fn storage_health_is_none_until_a_scan_lands_then_sums_every_category() {
+        let mut state = CleanerState::default();
+        assert_eq!(state.storage_health(), None);
+        for (id, category) in [
+            (1, CleanerCategory::UserCache),
+            (2, CleanerCategory::DockerCache),
+        ] {
+            state.finish_scan(
+                category,
+                Some(complete_result(
+                    category,
+                    vec![sample_item(id, category, RiskLevel::SafeRecreatable)],
+                )),
+                false,
+                None,
+            );
+        }
+        let health = state.storage_health().expect("two categories scanned");
+        assert_eq!((health.safe, health.dev_cache, health.review), (10, 10, 0));
+    }
+
+    #[test]
     fn remove_item_hides_it_immediately_without_a_rescan() {
         let mut state = CleanerState::default();
         let category = CleanerCategory::OrphanedFiles;
@@ -664,9 +711,15 @@ mod tests {
             None,
         );
         assert_eq!(state.category(category).selected_count(), 0);
+        assert_eq!(state.category(category).breakdown().review, 10);
 
         state.remove_item(category, CleanableItemId(7));
 
+        assert_eq!(
+            state.category(category).breakdown().total(),
+            0,
+            "the Storage Health figures must drop with the item"
+        );
         assert!(
             state
                 .category(category)
@@ -852,6 +905,7 @@ mod tests {
         );
 
         assert!(state.category(category).result_revision() > before);
+        assert_eq!(state.category(category).breakdown().total(), 0);
         assert!(
             state
                 .category(category)

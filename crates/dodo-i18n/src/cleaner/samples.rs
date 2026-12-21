@@ -100,7 +100,6 @@ samples! {
     with SafeItemsCount(NUMBER) [NUMBER_TEXT];
     with WarningCount(NUMBER) [NUMBER_TEXT];
     with SelectedSummary { count: NUMBER, size: DETAIL.into() } [NUMBER_TEXT, DETAIL];
-    with CleanCount { count: NUMBER, size: DETAIL.into() } [NUMBER_TEXT, DETAIL];
     with ScanWarningsSummary(NUMBER) [NUMBER_TEXT];
     plain ScanWarningsShowDetails;
     plain ScanWarningsHideDetails;
@@ -110,6 +109,13 @@ samples! {
     plain PermissionNotNow;
     plain StatusCompletedWithWarnings;
     plain StatusCancelled;
+    plain HealthDevCache;
+    plain HealthNotScanned;
+    plain HealthNotScannedHint;
+    with HealthSafeShare(74) ["74"];
+    plain SmartScan;
+    with ReviewAndClean { count: NUMBER, size: DETAIL.into() } [NUMBER_TEXT, DETAIL];
+    plain ReviewNote;
     plain EmptyTrash;
     plain EmptyTrashConfirmTitle;
     with EmptyTrashConfirmMessage { count: NUMBER as u64, size: DETAIL.into() } [NUMBER_TEXT, DETAIL];

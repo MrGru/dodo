@@ -183,9 +183,6 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::SelectedSummary { count, size } => {
                 format!("{count} selected · {size}").into()
             }
-        Text::CleanCount { count, size } => {
-                format!("Clean {count} items · {size}").into()
-            }
         Text::ScanWarningsSummary(count) => {
                 let word = if count == 1 { "location" } else { "locations" };
                 format!("{count} {word} could not be scanned").into()
@@ -200,6 +197,19 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
                 "Completed with warnings".into()
             }
         Text::StatusCancelled => "Cancelled".into(),
+        Text::HealthDevCache => "Dev cache".into(),
+        Text::HealthNotScanned => "Nothing scanned yet".into(),
+        Text::HealthNotScannedHint => {
+                "Smart Scan measures every category that needs no extra permission.".into()
+            }
+        Text::HealthSafeShare(percent) => {
+                format!("{percent}% of the reclaimable space needs no review").into()
+            }
+        Text::SmartScan => "Smart Scan".into(),
+        Text::ReviewAndClean { count, size } => {
+                format!("Review & clean {count} items · {size}").into()
+            }
+        Text::ReviewNote => "Nothing is removed until you confirm it.".into(),
         Text::EmptyTrash => "Empty Trash".into(),
         Text::EmptyTrashConfirmTitle => "Empty Trash?".into(),
         Text::EmptyTrashConfirmMessage { count, size } => format!("{count} items will be permanently deleted. Estimated size: {size}.").into(),

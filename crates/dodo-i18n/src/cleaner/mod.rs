@@ -137,10 +137,6 @@ pub enum Text {
         count: usize,
         size: String,
     },
-    CleanCount {
-        count: usize,
-        size: String,
-    },
     ScanWarningsSummary(usize),
     ScanWarningsShowDetails,
     ScanWarningsHideDetails,
@@ -150,6 +146,20 @@ pub enum Text {
     PermissionNotNow,
     StatusCompletedWithWarnings,
     StatusCancelled,
+
+    // Storage Health hero and the Review & Clean bar.
+    HealthDevCache,
+    HealthNotScanned,
+    HealthNotScannedHint,
+    /// The ring's accessible name: the share of what was found that needs no
+    /// review, as a whole percentage.
+    HealthSafeShare(u8),
+    SmartScan,
+    ReviewAndClean {
+        count: usize,
+        size: String,
+    },
+    ReviewNote,
 
     EmptyTrash,
     EmptyTrashConfirmTitle,

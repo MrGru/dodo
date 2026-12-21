@@ -202,9 +202,6 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::SelectedSummary { count, size } => {
                 format!("Đã chọn {count} · {size}").into()
             }
-        Text::CleanCount { count, size } => {
-                format!("Xoá {count} mục · {size}").into()
-            }
         Text::ScanWarningsSummary(count) => {
                 format!("{count} vị trí không thể quét").into()
             }
@@ -222,6 +219,19 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
                 "Hoàn tất có cảnh báo".into()
             }
         Text::StatusCancelled => "Đã hủy".into(),
+        Text::HealthDevCache => "Bộ nhớ đệm lập trình".into(),
+        Text::HealthNotScanned => "Chưa quét mục nào".into(),
+        Text::HealthNotScannedHint => {
+                "Quét thông minh đo mọi danh mục không cần cấp thêm quyền.".into()
+            }
+        Text::HealthSafeShare(percent) => {
+                format!("{percent}% dung lượng có thể giải phóng không cần xem lại").into()
+            }
+        Text::SmartScan => "Quét thông minh".into(),
+        Text::ReviewAndClean { count, size } => {
+                format!("Xem lại và dọn {count} mục · {size}").into()
+            }
+        Text::ReviewNote => "Không có gì bị xoá cho tới khi bạn xác nhận.".into(),
         Text::EmptyTrash => "Dọn sạch Thùng rác".into(),
         Text::EmptyTrashConfirmTitle => {
                 "Dọn sạch Thùng rác?".into()

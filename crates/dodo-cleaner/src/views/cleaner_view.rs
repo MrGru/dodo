@@ -6,6 +6,7 @@ use gpui_kit::component::button::{
     Button, ButtonCustomVariant, ButtonVariant, ButtonVariants as _,
 };
 use gpui_kit::component::dialog::DialogButtonProps;
+use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::table::{DataTable, TableState};
 use gpui_kit::component::{
@@ -22,8 +23,9 @@ use crate::core::ignore::{IgnoredItemsDocument, path_signature};
 use crate::core::item::{CleanableItem, CleanableItemId};
 #[cfg(target_os = "linux")]
 use crate::core::item::{InstalledAppAction, ItemMetadata};
+use crate::core::permissions::MacPermission;
 #[cfg(target_os = "macos")]
-use crate::core::permissions::{MacPermission, PermissionService, PermissionState};
+use crate::core::permissions::{PermissionService, PermissionState};
 use crate::core::progress::LatestProgress;
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 use crate::core::report::CleanupReport;
@@ -1096,12 +1098,268 @@ impl CleanerView {
                                     .child(t(Self::category_label(category), cx)),
                             ),
                     )
-                    .child(self.render_scan_state_glyph(category, cx)),
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap_1p5()
+                            .when_some(self.category_size(category), |row, bytes| {
+                                row.child(
+                                    div()
+                                        .text_xs()
+                                        .font_family(cx.theme().mono_font_family.clone())
+                                        .text_color(accent_color)
+                                        .child(Self::format_bytes(bytes)),
+                                )
+                            })
+                            .child(self.render_scan_state_glyph(category, cx)),
+                    ),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.set_selected_category(category, cx);
             }))
             .into_any_element()
+    }
+
+    /// What a category's sidebar badge reads: its items' total once it holds
+    /// a result, nothing before. See `core::storage_health` for why it is the
+    /// items' sum rather than the scanner's estimate.
+    fn category_size(&self, category: CleanerCategory) -> Option<u64> {
+        let state = self.state.category(category);
+        state.result().map(|_| state.breakdown().total())
+    }
+
+    /// Whether this category's scan stops for a Full Disk Access check.
+    /// Read from the scanner rather than a `cfg`: only macOS scanners ever
+    /// declare the permission, so elsewhere this is `false` by construction.
+    fn needs_full_disk_access(&self, category: CleanerCategory) -> bool {
+        self.scanners.iter().any(|scanner| {
+            scanner.category() == category
+                && scanner
+                    .required_permissions()
+                    .contains(&MacPermission::FullDiskAccess)
+        })
+    }
+
+    /// The hero's Smart Scan: every listed category that can be scanned
+    /// without asking for anything, each through the same `start_scan` as its
+    /// own Scan button (so a category already busy is skipped there).
+    ///
+    /// The Full Disk Access categories are left to their own Scan button on
+    /// purpose: that check is click-time and contextual (req #16/#17), and
+    /// one click must not raise a permission prompt per category.
+    fn smart_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let categories: Vec<CleanerCategory> = CleanerCategory::visible()
+            .filter(|category| !self.needs_full_disk_access(*category))
+            .collect();
+        for category in categories {
+            self.start_scan(category, window, cx);
+        }
+    }
+
+    /// The Cleaner's live figure for the shell's status bar: what every scan
+    /// so far found, or nothing — the bar's default — before the first one.
+    pub fn status_detail(&self, cx: &App) -> Option<SharedString> {
+        let health = self.state.storage_health()?;
+        Some(t(
+            cleaner::Text::ReclaimableAmount(Self::format_bytes(health.total())),
+            cx,
+        ))
+    }
+
+    /// The Storage Health hero over the main pane: a ring for the share of
+    /// what was found that needs no review, the total, the Safe / Dev cache /
+    /// Review split (`core::storage_health`) and Smart Scan. Before any scan
+    /// it says so rather than showing zeroes.
+    fn render_storage_hero(&self, cx: &mut Context<Self>) -> AnyElement {
+        let health = self.state.storage_health();
+        let breakdown = health.unwrap_or_default();
+        let percent = breakdown.safe_share_percent();
+        let scanning = CleanerCategory::visible().any(|category| {
+            self.state.category(category).scan_state().indicator() == ScanIndicator::InProgress
+        });
+        let mono = cx.theme().mono_font_family.clone();
+
+        let chip = |dot: Hsla, label: Str, bytes: u64, cx: &App| {
+            h_flex()
+                .items_center()
+                .gap_1p5()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(div().size(px(6.)).flex_shrink_0().rounded_full().bg(dot))
+                .child(t(label, cx))
+                .child(
+                    div()
+                        .font_semibold()
+                        .font_family(mono.clone())
+                        .text_color(cx.theme().foreground)
+                        .child(Self::format_bytes(bytes)),
+                )
+        };
+
+        let ring = ProgressCircle::new("cleaner-health-ring")
+            .size(px(56.))
+            .flex_shrink_0()
+            .color(cx.theme().primary)
+            .value(f32::from(percent))
+            .loading(scanning && health.is_none())
+            .accessibility_label(t(cleaner::Text::HealthSafeShare(percent), cx))
+            .when(health.is_some(), |ring| {
+                ring.child(
+                    div()
+                        .text_xs()
+                        .font_bold()
+                        .font_family(mono.clone())
+                        .child(format!("{percent}%")),
+                )
+            });
+
+        let summary = v_flex()
+            .min_w_0()
+            .gap_1p5()
+            .child(div().text_base().font_bold().child(match health {
+                Some(health) => t(
+                    cleaner::Text::ReclaimableAmount(Self::format_bytes(health.total())),
+                    cx,
+                ),
+                None => t(cleaner::Text::HealthNotScanned, cx),
+            }))
+            .child(if health.is_some() {
+                h_flex()
+                    .flex_wrap()
+                    .gap_x_3()
+                    .gap_y_1()
+                    .child(chip(
+                        cx.theme().success,
+                        cleaner::Text::RiskSafe.into(),
+                        breakdown.safe,
+                        cx,
+                    ))
+                    .child(chip(
+                        cx.theme().primary,
+                        cleaner::Text::HealthDevCache.into(),
+                        breakdown.dev_cache,
+                        cx,
+                    ))
+                    .child(chip(
+                        cx.theme().warning,
+                        cleaner::Text::RiskReview.into(),
+                        breakdown.review,
+                        cx,
+                    ))
+                    .into_any_element()
+            } else {
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(cleaner::Text::HealthNotScannedHint, cx))
+                    .into_any_element()
+            });
+
+        // The redesign's bezel: an outer hairline tray holding an elevated
+        // inner card, radii concentric (14 outside, 10 inside, 4 between).
+        div()
+            .flex_shrink_0()
+            .p_1()
+            .rounded(px(14.))
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().muted)
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .px_4()
+                    .py_3()
+                    .rounded(px(10.))
+                    .bg(cx.theme().popover)
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .items_center()
+                            .gap_4()
+                            .child(ring)
+                            .child(summary),
+                    )
+                    .child(
+                        Button::new("cleaner-smart-scan")
+                            .primary()
+                            .small()
+                            .icon(Icon::new(AppIcon::Refresh))
+                            .label(t(cleaner::Text::SmartScan, cx))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.smart_scan(window, cx)),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// The Review & Clean bar pinned under the results: the one place a
+    /// cleanup starts, and it only ever opens the confirmation sheet
+    /// (`confirm_cleanup`). Absent where there is nothing to clean — before a
+    /// result, for an empty one, and for Trash, whose Empty Trash is its own
+    /// action.
+    fn render_review_bar(
+        &self,
+        category: CleanerCategory,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let state = self.state.category(category);
+        if category == CleanerCategory::TrashBins
+            || state.result().is_none_or(|result| result.items.is_empty())
+        {
+            return None;
+        }
+        let selected_count = state.selected_count();
+        let selected_bytes = state.selected_reclaimable_bytes();
+        let is_busy = self.is_category_busy(category);
+        Some(
+            h_flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .px_3()
+                .py_2()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().sidebar)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(t(cleaner::Text::ReviewNote, cx)),
+                )
+                .child(
+                    Button::new("cleaner-clean-selected")
+                        .primary()
+                        .small()
+                        .flex_shrink_0()
+                        .disabled(is_busy || selected_count == 0)
+                        .label(if selected_count > 0 {
+                            t(
+                                cleaner::Text::ReviewAndClean {
+                                    count: selected_count,
+                                    size: Self::format_bytes(selected_bytes),
+                                },
+                                cx,
+                            )
+                        } else {
+                            t(cleaner::Text::CleanSelected, cx)
+                        })
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.confirm_cleanup(window, cx)),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Layer 2/3 of the main pane (req #25): which of the pre-scan empty
@@ -1608,10 +1866,6 @@ impl CleanerView {
             .into_any_element()
     }
 
-    /// Layer 3 (req #25/#9-#13): the selection toolbar lives directly above
-    /// the table it acts on, and the table body is the only thing that
-    /// scrolls — the toolbar above it stays put, standing in for a sticky
-    /// action bar without any extra scroll tracking (req #12).
     fn render_trash_results_area(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = self.state.category(CleanerCategory::TrashBins);
         let result = state.result();
@@ -1648,6 +1902,11 @@ impl CleanerView {
             .into_any_element()
     }
 
+    /// Layer 3 (req #25/#9-#13): the selection toolbar lives directly above
+    /// the table it acts on, and the table body is the only thing that
+    /// scrolls — the toolbar above it and the Review & Clean bar below the
+    /// pane (`render_review_bar`) stay put without any scroll tracking
+    /// (req #12).
     fn render_results_area(&self, category: CleanerCategory, cx: &mut Context<Self>) -> AnyElement {
         if category == CleanerCategory::TrashBins {
             return self.render_trash_results_area(cx);
@@ -1664,56 +1923,32 @@ impl CleanerView {
             .child(
                 h_flex()
                     .items_center()
-                    .justify_between()
-                    .gap_2()
+                    .gap_3()
                     .child(
-                        h_flex()
-                            .items_center()
-                            .gap_3()
-                            .child(
-                                Button::new("cleaner-select-safe")
-                                    .ghost()
-                                    .disabled(is_busy)
-                                    .label(t(cleaner::Text::SelectSafeItems, cx))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.select_safe_items(category, cx)
-                                    })),
-                            )
-                            .when(selected_count > 0, |row| {
-                                row.child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(t(
-                                            cleaner::Text::SelectedSummary {
-                                                count: selected_count,
-                                                size: Self::format_bytes(selected_bytes),
-                                            },
-                                            cx,
-                                        )),
-                                )
-                            }),
+                        Button::new("cleaner-select-safe")
+                            .ghost()
+                            .disabled(is_busy)
+                            .label(t(cleaner::Text::SelectSafeItems, cx))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.select_safe_items(category, cx)
+                            })),
                     )
-                    .child(
-                        Button::new("cleaner-clean-selected")
-                            .when(selected_count > 0, |btn| btn.danger())
-                            .when(selected_count == 0, |btn| btn.ghost())
-                            .disabled(is_busy || selected_count == 0)
-                            .label(if selected_count > 0 {
-                                t(
-                                    cleaner::Text::CleanCount {
+                    .when(selected_count > 0, |row| {
+                        row.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(t(
+                                    cleaner::Text::SelectedSummary {
                                         count: selected_count,
                                         size: Self::format_bytes(selected_bytes),
                                     },
                                     cx,
-                                )
-                            } else {
-                                t(cleaner::Text::CleanSelected, cx)
-                            })
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.confirm_cleanup(window, cx)),
-                            ),
-                    ),
+                                )),
+                        )
+                    }),
             )
             .child(
                 div().flex_1().min_h_0().child(
@@ -1766,6 +2001,7 @@ impl Render for CleanerView {
                                 .min_w_0()
                                 .h_full()
                                 .gap_3()
+                                .child(self.render_storage_hero(cx))
                                 .child(
                                     h_flex()
                                         .items_center()
@@ -1785,7 +2021,8 @@ impl Render for CleanerView {
                                             .child(t(error.message(), cx)),
                                     )
                                 })
-                                .child(self.render_category_body(category, cx)),
+                                .child(self.render_category_body(category, cx))
+                                .children(self.render_review_bar(category, cx)),
                         ),
                 )
             })

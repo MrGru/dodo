@@ -24,7 +24,7 @@
 //! them would hand the binary a way into the Cleaner's internals that
 //! `src/cleaner/` never had.
 //!
-//! **90 of the 93 files here name no UI framework**, and that is a contract
+//! **92 of the 95 files here name no UI framework**, and that is a contract
 //! rather than an accident: only `views::cleaner_view`,
 //! `views::results_table` and `views::uninstall_review_dialog` may `use
 //! gpui`. Everything else — every scanner, the deletion-safety boundary, the
