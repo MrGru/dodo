@@ -1152,7 +1152,7 @@ impl Layout {
             View::Cleaner => self.panes.cleaner.read(cx).status_detail(cx),
             View::JsonFormatter => self.panes.json_formatter.read(cx).status_detail(cx),
             View::EncoderDecoder => self.panes.encoder_decoder.read(cx).status_detail(cx),
-            _ => None,
+            View::InputMethod => Some(InputMethod::status_detail(cx)),
         }
     }
 

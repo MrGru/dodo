@@ -40,9 +40,9 @@ use dodo_ime_core::{ActiveLanguages, LanguageId};
 use futures_channel::mpsc::{UnboundedSender, unbounded};
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use futures_util::StreamExt as _;
-use gpui_kit::{App, AsyncApp, BorrowAppContext as _, Global, Task};
+use gpui_kit::{App, AsyncApp, BorrowAppContext as _, Global, SharedString, Task};
 
-use crate::i18n::Str;
+use crate::i18n::{Str, input_method, t};
 #[cfg(target_os = "macos")]
 use crate::models::event_tap::{EventTapStatus, desired_status, should_request_accessibility};
 #[cfg(target_os = "windows")]
@@ -52,6 +52,16 @@ use crate::models::settings::{
 };
 use crate::services::document::SettingsError;
 use crate::services::store::{DiskInputMethodStore, InputMethodStore, message_for};
+
+/// Keyboard input languages are endonyms, as in the macOS tray menu; translating
+/// them would make the identifier less recognizable to the person selecting it.
+pub fn language_label(language: LanguageId) -> &'static str {
+    match language {
+        LanguageId::English => "English",
+        LanguageId::Vietnamese => "Tiếng Việt",
+        LanguageId::Japanese => "日本語",
+    }
+}
 
 /// The input method's persisted state and live platform listener.
 pub struct InputMethod {
@@ -194,6 +204,27 @@ impl InputMethod {
                 )
             })
             .unwrap_or(KeyboardHookStatus::Inactive)
+    }
+
+    /// The status bar's figures: the current language and, for Vietnamese,
+    /// the scheme and tone placement. On `InputMethod` rather than the pane
+    /// because the pane exists only where a listener does, and the shell asks
+    /// on every target.
+    pub fn status_detail(cx: &App) -> SharedString {
+        let language = language_label(Self::language(cx));
+        if Self::language(cx) != LanguageId::Vietnamese {
+            return language.into();
+        }
+        let settings = Self::settings(cx);
+        let scheme = match settings.scheme {
+            Scheme::Telex => input_method::Text::Telex,
+            Scheme::Vni => input_method::Text::Vni,
+        };
+        let tone = match settings.tone_placement {
+            Tone::Modern => input_method::Text::ToneModern,
+            Tone::Traditional => input_method::Text::ToneTraditional,
+        };
+        format!("{language} · {} · {}", t(scheme, cx), t(tone, cx)).into()
     }
 
     pub fn set_scheme(scheme: Scheme, cx: &mut App) {

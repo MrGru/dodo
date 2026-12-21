@@ -100,5 +100,16 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::BrowserFixDescription => {
             "Xử lý các trình duyệt và bảng tính vẫn bôi đen gợi ý tự động trong lúc bạn gõ.".into()
         }
+        Text::LanguagesCard => "Ngôn ngữ và chuyển đổi".into(),
+        Text::TestPad => "Gõ thử".into(),
+        Text::TestPadExampleTelex => "xin chaof → xin chào".into(),
+        Text::TestPadExampleVni => "xin chao2 → xin chào".into(),
+        Text::TestPadExampleBrackets => "[ ] → ơ ư".into(),
+        Text::TestPadNotVietnamese => {
+            "Chuyển sang Tiếng Việt để gõ tiếng Việt tại đây; các ngôn ngữ khác để phím đi qua nguyên vẹn.".into()
+        }
+        Text::TestPadListenerOff => {
+            "Bộ gõ chưa chạy, nên phím gõ tại đây đi qua nguyên vẹn.".into()
+        }
     }
 }

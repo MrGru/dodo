@@ -25,23 +25,34 @@
 //! [`InputMethod`] every frame, and the recorded combination goes straight to
 //! [`InputMethod::set_language_switch`] without being kept here first.
 //!
+//! # The test pad is an ordinary text field, on purpose
+//!
+//! Neither listener skips dodo's own windows, so a plain [`Input`] here is
+//! typed into through the real Event Tap or Keyboard Hook — the same path every
+//! other application gets. The pad therefore tests the live engine with the
+//! live settings and needs no engine code of its own; a pad that ran
+//! `dodo_ime_core` in-process would be a second copy that could pass while the
+//! listener is broken. Its text is not a setting and is not persisted.
+//!
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Selectable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+    ActiveTheme, Disableable as _, IconName, Selectable as _, Sizable as _, StyledExt as _, h_flex,
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use dodo_ime_core::LanguageId;
 
-use crate::InputMethod;
 use crate::i18n::{Str, input_method, shell, t};
 #[cfg(target_os = "macos")]
 use crate::models::event_tap::EventTapStatus;
 use crate::models::keyboard_hook::KeyboardHookStatus;
 use crate::models::settings::{Scheme, Shortcut, ShortcutKey, ShortcutModifiers, Tone};
+use crate::{InputMethod, language_label};
 
 /// The key context the recorder claims **while it is capturing**, and gpui
 /// components' own name for a focused text field.
@@ -70,6 +81,8 @@ pub struct InputMethodView {
     held: ShortcutModifiers,
     /// Whether the last attempt pressed something no host could match.
     unsupported_key: bool,
+    /// The typing test pad. See the module docs.
+    test_pad: Entity<InputState>,
     /// Cancels recording when the field loses focus. Held because a
     /// [`Subscription`] stops the moment it is dropped, and a field left saying
     /// "press a combination…" while the keyboard has gone somewhere else is a
@@ -78,8 +91,6 @@ pub struct InputMethodView {
 }
 
 impl InputMethodView {
-    /// Takes `window` it does not use, because every tool's constructor has this
-    /// signature and `Layout::new` calls them all the same way.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let recorder = cx.focus_handle();
         let blur = cx.on_focus_out(&recorder, window, |this, _, _, cx| {
@@ -94,6 +105,7 @@ impl InputMethodView {
             recording: false,
             held: ShortcutModifiers::NONE,
             unsupported_key: false,
+            test_pad: cx.new(|cx| InputState::new(window, cx)),
             _blur: blur,
         }
     }
@@ -117,69 +129,49 @@ impl InputMethodView {
             .child(div().text_sm().child(t(problem, cx)))
     }
 
-    /// A compact grouped settings card: one bordered box with the section
-    /// header and its controls laid out inside it by the caller.
-    fn card(cx: &App) -> Div {
+    /// A settings card on the sidebar surface, with an optional small title —
+    /// the template's `setting-card`. Rows go inside it via [`Self::row`].
+    fn card(title: Option<Str>, cx: &App) -> Div {
         v_flex()
-            .gap_4()
+            .flex_1()
+            .min_w(px(CARD_MIN_WIDTH))
+            .gap(px(14.))
             .p_4()
-            .rounded(cx.theme().radius)
+            .rounded(px(12.))
+            .bg(cx.theme().sidebar)
             .border_1()
             .border_color(cx.theme().border)
+            .when_some(title, |this, title| {
+                this.child(div().text_size(px(12.)).font_semibold().child(t(title, cx)))
+            })
     }
 
-    /// A card's two responsive columns: the section header on the left, its
-    /// controls on the right, stacking to one column when the pane is narrow.
-    fn columns() -> Div {
-        h_flex().items_start().flex_wrap().gap_6()
-    }
-
-    /// The bold heading of a card section or a control.
-    fn heading(title: Str, cx: &App) -> impl IntoElement {
-        div().font_bold().child(t(title, cx))
-    }
-
-    /// A muted one-line description under a heading or label.
+    /// A muted one-line description under a label.
     fn note(text: Str, cx: &App) -> impl IntoElement {
         div()
-            .text_sm()
+            .text_size(px(11.5))
             .text_color(cx.theme().muted_foreground)
             .child(t(text, cx))
     }
 
-    /// A control preceded by its own compact inline label — used for the
-    /// segmented controls and the shortcut recorder, which sit below the label.
-    fn field(label: Str, control: impl IntoElement, cx: &App) -> impl IntoElement {
-        v_flex()
-            .gap_1()
-            .child(div().text_sm().child(t(label, cx)))
-            .child(control)
-    }
-
-    /// A labelled toggle: the label and its description on the left, the switch
-    /// held to the right. `min_w_0` lets the description wrap rather than push
-    /// the switch off the card.
-    fn toggle_field(
-        label: Str,
-        description: Option<Str>,
-        switch: Switch,
-        cx: &App,
-    ) -> impl IntoElement {
+    /// One setting: its label and description on the left, its control held
+    /// to the right. It wraps, so a control too wide for a narrow card drops
+    /// under its label instead of crushing the description.
+    fn row(label: Str, description: Str, control: impl IntoElement, cx: &App) -> impl IntoElement {
         h_flex()
-            .items_start()
+            .flex_wrap()
+            .items_center()
             .justify_between()
             .gap_3()
             .child(
                 v_flex()
                     .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .child(div().text_sm().child(t(label, cx)))
-                    .when_some(description, |this, description| {
-                        this.child(Self::note(description, cx))
-                    }),
+                    .min_w(px(160.))
+                    .gap_0p5()
+                    .child(div().text_size(px(12.5)).font_medium().child(t(label, cx)))
+                    .child(Self::note(description, cx)),
             )
-            .child(div().flex_shrink_0().child(switch))
+            .child(div().flex_shrink_0().child(control))
     }
 
     /// macOS owns the Accessibility grant; dodo only reports its state. The row
@@ -234,21 +226,35 @@ impl InputMethodView {
             )
     }
 
+    /// The enabled languages as toggle chips. The last enabled one cannot be
+    /// switched off: a listener with no language has nothing to switch to.
     fn active_languages_choice(cx: &App) -> impl IntoElement {
         let active = InputMethod::active_languages(cx);
         let count = active.iter().count();
-        v_flex().gap_2().children(LanguageId::ALL.map(|language| {
-            let enabled = active.contains(language);
-            Checkbox::new(format!("input-method-active-language-{}", language.code()))
+        h_flex()
+            .flex_wrap()
+            .gap_1()
+            .children(LanguageId::ALL.map(|language| {
+                let enabled = active.contains(language);
+                Button::new(SharedString::from(format!(
+                    "input-method-active-language-{}",
+                    language.code()
+                )))
+                .xsmall()
                 // Keyboard language names are endonyms, so they deliberately
                 // stay recognizable regardless of dodo's display language.
                 .label(SharedString::from(language_label(language)))
-                .checked(enabled)
-                .disabled(enabled && count == 1)
-                .on_click(move |checked: &bool, _, cx| {
-                    InputMethod::set_language_enabled(language, *checked, cx)
+                .selected(enabled)
+                .map(|button| {
+                    if enabled {
+                        button.primary().icon(IconName::Check)
+                    } else {
+                        button.outline()
+                    }
                 })
-        }))
+                .disabled(enabled && count == 1)
+                .on_click(move |_, _, cx| InputMethod::set_language_enabled(language, !enabled, cx))
+            }))
     }
 
     /// The current input language as a segmented control over the enabled
@@ -277,37 +283,42 @@ impl InputMethodView {
             })
     }
 
-    /// The shortcut recorder button and whatever the last recording attempt has
-    /// to say beneath it. Its focus handle is what makes it a recorder rather
-    /// than a button: gpui delivers key and modifier events to the focused
-    /// element, and with nothing focused the dispatch path is the window root,
-    /// which carries none of them here.
-    fn recorder_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let switch = InputMethod::language_switch(cx);
+    /// The shortcut recorder, drawn as a keycap. Its focus handle is what
+    /// makes it a recorder rather than a button: gpui delivers key and
+    /// modifier events to the focused element, and with nothing focused the
+    /// dispatch path is the window root, which carries none of them here.
+    fn keycap(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let (accent, edge) = (theme.primary, theme.input);
         let label: SharedString = if self.recording {
             t(input_method::Text::ShortcutRecording, cx)
         } else {
-            shortcut_display(switch.shortcut, cx).into()
+            shortcut_display(InputMethod::language_switch(cx).shortcut, cx).into()
         };
-        v_flex()
-            .gap_1()
-            .child(
-                div()
-                    .track_focus(&self.recorder)
-                    .when(self.recording, |this| this.key_context(RECORDER_CONTEXT))
-                    .on_key_down(cx.listener(Self::key_recorded))
-                    .on_modifiers_changed(cx.listener(Self::modifiers_recorded))
-                    .child(
-                        Button::new("input-method-language-switch-recorder")
-                            .outline()
-                            .selected(self.recording)
-                            .label(label)
-                            .on_click(cx.listener(Self::start_recording)),
-                    ),
-            )
-            .when_some(self.recorder_hint(), |this, hint| {
-                this.child(Self::note(hint, cx))
+        div()
+            .id("input-method-language-switch-recorder")
+            .track_focus(&self.recorder)
+            .when(self.recording, |this| this.key_context(RECORDER_CONTEXT))
+            .on_key_down(cx.listener(Self::key_recorded))
+            .on_modifiers_changed(cx.listener(Self::modifiers_recorded))
+            .on_click(cx.listener(Self::start_recording))
+            .cursor_pointer()
+            .px(px(11.))
+            .py(px(5.))
+            .rounded(px(7.))
+            .bg(theme.background)
+            .border_1()
+            .border_b_2()
+            .border_color(if self.recording { accent } else { edge })
+            .hover(move |this| this.border_color(accent))
+            .font_family(theme.mono_font_family.clone())
+            .text_size(px(12.))
+            .text_color(if self.recording {
+                accent
+            } else {
+                theme.foreground
             })
+            .child(label)
     }
 
     /// The beep-on-switch toggle. A setting, so it reads [`InputMethod`] live.
@@ -534,6 +545,68 @@ impl InputMethodView {
             })
     }
 
+    /// The live typing test pad: the template's bezel around an elevated
+    /// panel, the examples for the current scheme, the field itself, and —
+    /// when keys typed into it will not be composed — why not.
+    fn test_pad(&self, cx: &App) -> impl IntoElement {
+        let theme = cx.theme();
+        let settings = InputMethod::settings(cx);
+        let examples: &[input_method::Text] = match settings.scheme {
+            Scheme::Telex if settings.bracket_shortcuts => &[
+                input_method::Text::TestPadExampleTelex,
+                input_method::Text::TestPadExampleBrackets,
+            ],
+            Scheme::Telex => &[input_method::Text::TestPadExampleTelex],
+            Scheme::Vni => &[input_method::Text::TestPadExampleVni],
+        };
+        div()
+            .p_1()
+            .rounded(px(14.))
+            .bg(theme.foreground.opacity(0.04))
+            .border_1()
+            .border_color(theme.border)
+            .child(
+                v_flex()
+                    .gap_2()
+                    .px_4()
+                    .py(px(14.))
+                    .rounded(px(10.))
+                    .bg(theme.popover)
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .font_semibold()
+                                    .text_color(theme.primary)
+                                    .child(t(input_method::Text::TestPad, cx)),
+                            )
+                            .child(h_flex().flex_wrap().gap_1().children(examples.iter().map(
+                                |example| {
+                                    let color = theme.muted_foreground;
+                                    Tag::custom(color.opacity(0.14), color, color.opacity(0.))
+                                        .small()
+                                        .rounded(px(5.))
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .font_family(theme.mono_font_family.clone())
+                                                .child(t(example.clone(), cx)),
+                                        )
+                                },
+                            ))),
+                    )
+                    .child(Input::new(&self.test_pad))
+                    .when_some(test_pad_note(cx), |this, note| {
+                        this.child(Self::note(note, cx))
+                    }),
+            )
+    }
+
     /// The browser-address-bar workaround, read by both listeners.
     fn browser_fix_switch(cx: &App) -> Switch {
         Switch::new("input-method-browser-address-bar-fix")
@@ -553,16 +626,6 @@ impl InputMethodView {
         Switch::new("input-method-bracket-shortcuts")
             .checked(InputMethod::settings(cx).bracket_shortcuts)
             .on_click(|checked: &bool, _, cx| InputMethod::set_bracket_shortcuts(*checked, cx))
-    }
-}
-
-/// Keyboard input languages are endonyms, as in the macOS tray menu; translating
-/// them would make the identifier less recognizable to the person selecting it.
-fn language_label(language: LanguageId) -> &'static str {
-    match language {
-        LanguageId::English => "English",
-        LanguageId::Vietnamese => "Tiếng Việt",
-        LanguageId::Japanese => "日本語",
     }
 }
 
@@ -698,19 +761,58 @@ fn page_root() -> Div {
     v_flex().w_full()
 }
 
+/// Below this a card stops sharing its row and the two stack, which is the
+/// template's one-column narrow layout.
+const CARD_MIN_WIDTH: f32 = 300.;
+
+/// Whether this platform's listener is attached, which is what makes keys
+/// typed into the test pad (or anywhere) reach the engine.
+fn listener_running(cx: &App) -> bool {
+    #[cfg(target_os = "macos")]
+    let running = InputMethod::event_tap_status(cx) == EventTapStatus::Running;
+    #[cfg(target_os = "windows")]
+    let running = InputMethod::keyboard_hook_status(cx) == KeyboardHookStatus::Running;
+    running
+}
+
+/// Why the test pad will not compose what is typed into it, if it will not.
+fn test_pad_note(cx: &App) -> Option<Str> {
+    pad_note(listener_running(cx), InputMethod::language(cx)).map(Str::from)
+}
+
+/// [`test_pad_note`] without the `App`, so it can be asserted.
+fn pad_note(running: bool, language: LanguageId) -> Option<input_method::Text> {
+    if !running {
+        Some(input_method::Text::TestPadListenerOff)
+    } else if language != LanguageId::Vietnamese {
+        Some(input_method::Text::TestPadNotVietnamese)
+    } else {
+        None
+    }
+}
+
 impl Render for InputMethodView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Header: the tool's own title, then a one-line subtitle.
-        let root = page_root().gap_4().child(
-            v_flex()
-                .gap_1()
+        // Header: title and subtitle, the current language held to the right.
+        let root = page_root().max_w(px(960.)).mx_auto().gap_4().child(
+            h_flex()
+                .flex_wrap()
+                .items_end()
+                .justify_between()
+                .gap(px(10.))
                 .child(
-                    div()
-                        .text_lg()
-                        .font_bold()
-                        .child(t(shell::Text::InputMethod, cx)),
+                    v_flex()
+                        .min_w_0()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_size(px(17.))
+                                .font_bold()
+                                .child(t(shell::Text::InputMethod, cx)),
+                        )
+                        .child(Self::note(input_method::Text::Description.into(), cx)),
                 )
-                .child(Self::note(input_method::Text::Description.into(), cx)),
+                .child(Self::language_choice(cx)),
         );
 
         // The accessibility grant is macOS's; the row is shown only while it is
@@ -730,158 +832,90 @@ impl Render for InputMethodView {
             this.child(Self::storage_problem(problem, cx))
         });
 
-        // Languages, and the current input language.
+        let root = root.child(self.test_pad(cx));
+
+        // The two cards share a row and stack when the pane is narrow.
+        let languages = Self::card(Some(input_method::Text::LanguagesCard.into()), cx)
+            .child(Self::row(
+                input_method::Text::ActiveLanguages.into(),
+                input_method::Text::ActiveLanguagesDescription.into(),
+                Self::active_languages_choice(cx),
+                cx,
+            ))
+            .child(Self::row(
+                input_method::Text::SwitchShortcut.into(),
+                input_method::Text::LanguageSwitchDescription.into(),
+                self.keycap(cx),
+                cx,
+            ))
+            .when_some(self.recorder_hint(), |this, hint| {
+                this.child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(cx.theme().danger)
+                        .child(t(hint, cx)),
+                )
+            })
+            .child(Self::row(
+                input_method::Text::ShortcutBeep.into(),
+                input_method::Text::BeepDescription.into(),
+                Self::beep_switch(cx),
+                cx,
+            ));
+        let engine = Self::card(Some(input_method::Text::VietnameseInput.into()), cx)
+            .child(Self::row(
+                input_method::Text::Scheme.into(),
+                input_method::Text::SchemeDescription.into(),
+                Self::scheme_choice(cx),
+                cx,
+            ))
+            .child(Self::row(
+                input_method::Text::TonePlacement.into(),
+                input_method::Text::TonePlacementDescription.into(),
+                Self::tone_choice(cx),
+                cx,
+            ))
+            .child(Self::row(
+                input_method::Text::SpellCheck.into(),
+                input_method::Text::SpellCheckDescription.into(),
+                Self::spell_check_switch(cx),
+                cx,
+            ))
+            .child(Self::row(
+                input_method::Text::BracketShortcuts.into(),
+                input_method::Text::BracketShortcutsDescription.into(),
+                Self::bracket_shortcuts_switch(cx),
+                cx,
+            ));
         let root = root.child(
-            Self::card(cx).child(
-                Self::columns()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w(px(200.))
-                            .gap_2()
-                            .child(Self::heading(
-                                input_method::Text::ActiveLanguages.into(),
-                                cx,
-                            ))
-                            .child(Self::note(
-                                input_method::Text::ActiveLanguagesDescription.into(),
-                                cx,
-                            ))
-                            .child(Self::active_languages_choice(cx)),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w(px(200.))
-                            .gap_2()
-                            .child(Self::heading(
-                                input_method::Text::CurrentLanguage.into(),
-                                cx,
-                            ))
-                            .child(Self::note(
-                                input_method::Text::LanguageDescription.into(),
-                                cx,
-                            ))
-                            .child(Self::language_choice(cx)),
-                    ),
-            ),
+            h_flex()
+                .flex_wrap()
+                .items_start()
+                .gap(px(14.))
+                .child(languages)
+                .child(engine),
         );
 
-        // Language switching: the shortcut recorder and the beep toggle.
-        let root = root.child(
-            Self::card(cx).child(
-                Self::columns()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w(px(200.))
-                            .gap_1()
-                            .child(Self::heading(input_method::Text::LanguageSwitch.into(), cx))
-                            .child(Self::note(
-                                input_method::Text::LanguageSwitchDescription.into(),
-                                cx,
-                            )),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w(px(240.))
-                            .gap_4()
-                            .child(Self::field(
-                                input_method::Text::SwitchShortcut.into(),
-                                self.recorder_button(cx),
-                                cx,
-                            ))
-                            .child(Self::toggle_field(
-                                input_method::Text::ShortcutBeep.into(),
-                                Some(input_method::Text::BeepDescription.into()),
-                                Self::beep_switch(cx),
-                                cx,
-                            )),
-                    ),
-            ),
-        );
-
-        // Vietnamese input.
-        let root = root.child(
-            Self::card(cx).child(
-                Self::columns()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w(px(200.))
-                            .gap_1()
-                            .child(Self::heading(
-                                input_method::Text::VietnameseInput.into(),
-                                cx,
-                            ))
-                            .child(Self::note(
-                                input_method::Text::VietnameseInputDescription.into(),
-                                cx,
-                            )),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w(px(240.))
-                            .gap_4()
-                            .child(Self::field(
-                                input_method::Text::Scheme.into(),
-                                Self::scheme_choice(cx),
-                                cx,
-                            ))
-                            .child(Self::field(
-                                input_method::Text::TonePlacement.into(),
-                                Self::tone_choice(cx),
-                                cx,
-                            ))
-                            .child(Self::toggle_field(
-                                input_method::Text::SpellCheck.into(),
-                                Some(input_method::Text::SpellCheckDescription.into()),
-                                Self::spell_check_switch(cx),
-                                cx,
-                            ))
-                            .child(Self::toggle_field(
-                                input_method::Text::BracketShortcuts.into(),
-                                Some(input_method::Text::BracketShortcutsDescription.into()),
-                                Self::bracket_shortcuts_switch(cx),
-                                cx,
-                            )),
-                    ),
-            ),
-        );
-
-        // Address bars and spreadsheet cells: a single full-width row. Both listeners read
-        // it, so it is offered wherever there is a listener.
-        root.child(
-            Self::card(cx).child(
-                h_flex()
-                    .items_start()
-                    .justify_between()
-                    .gap_4()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(Self::heading(input_method::Text::BrowserFix.into(), cx))
-                            .child(Self::note(
-                                input_method::Text::BrowserFixDescription.into(),
-                                cx,
-                            )),
-                    )
-                    .child(div().flex_shrink_0().child(Self::browser_fix_switch(cx))),
-            ),
-        )
+        // Address bars and spreadsheet cells: a single full-width row. Both
+        // listeners read it, so it is offered wherever there is a listener.
+        root.child(Self::card(None, cx).child(Self::row(
+            input_method::Text::BrowserFix.into(),
+            input_method::Text::BrowserFixDescription.into(),
+            Self::browser_fix_switch(cx),
+            cx,
+        )))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        RECORDER_CONTEXT, page_root, recordable_key, recorded_modifiers, shortcut_key_label,
+        RECORDER_CONTEXT, pad_note, page_root, recordable_key, recorded_modifiers,
+        shortcut_key_label,
     };
+    use crate::i18n::input_method;
     use crate::models::settings::{Shortcut, ShortcutKey, ShortcutModifiers};
+    use dodo_ime_core::LanguageId;
     use gpui_kit::{
         KeyBindingContextPredicate, KeyContext, Length, Modifiers, Styled as _, relative,
     };
@@ -1080,6 +1114,27 @@ mod tests {
                 key: space,
             }
             .is_valid()
+        );
+    }
+
+    /// The pad's note must say why typing there composes nothing, and must be
+    /// absent exactly when it will compose — a note shown over a working pad
+    /// would teach the user to ignore it.
+    #[test]
+    fn the_test_pad_explains_itself_only_when_it_will_not_compose() {
+        assert_eq!(pad_note(true, LanguageId::Vietnamese), None);
+        assert_eq!(
+            pad_note(true, LanguageId::English),
+            Some(input_method::Text::TestPadNotVietnamese)
+        );
+        assert_eq!(
+            pad_note(true, LanguageId::Japanese),
+            Some(input_method::Text::TestPadNotVietnamese)
+        );
+        assert_eq!(
+            pad_note(false, LanguageId::Vietnamese),
+            Some(input_method::Text::TestPadListenerOff),
+            "a stopped listener outranks the language: switching would not help"
         );
     }
 }

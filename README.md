@@ -68,7 +68,7 @@ Encode and decode Base64, URL, and Hex data as you type, plus inspect a JWT: its
 
 ### Input & Language
 
-Built-in Vietnamese Telex/VNI input for macOS and Windows with configurable language switching and typing behavior.
+Built-in Vietnamese Telex/VNI input for macOS and Windows with configurable language switching and typing behavior, plus a test pad to try the live engine with your settings.
 
 ![Input & Language](docs/screenshots/input-method.png)
 

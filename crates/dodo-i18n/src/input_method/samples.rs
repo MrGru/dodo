@@ -63,4 +63,11 @@ samples! {
     plain ShortcutArrowDown;
     plain BrowserFix;
     plain BrowserFixDescription;
+    plain LanguagesCard;
+    plain TestPad;
+    term TestPadExampleTelex;
+    term TestPadExampleVni;
+    term TestPadExampleBrackets;
+    plain TestPadNotVietnamese;
+    plain TestPadListenerOff;
 }

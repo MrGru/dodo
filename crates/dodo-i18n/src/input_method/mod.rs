@@ -89,4 +89,12 @@ pub enum Text {
     ShortcutArrowDown,
     BrowserFix,
     BrowserFixDescription,
+    // The redesigned pane: its two cards' titles and the typing test pad.
+    LanguagesCard,
+    TestPad,
+    TestPadExampleTelex,
+    TestPadExampleVni,
+    TestPadExampleBrackets,
+    TestPadNotVietnamese,
+    TestPadListenerOff,
 }

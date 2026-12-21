@@ -100,5 +100,16 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::BrowserFixDescription => {
             "Work around browsers and spreadsheets that keep an autocomplete suggestion selected while you type.".into()
         }
+        Text::LanguagesCard => "Languages & switching".into(),
+        Text::TestPad => "Test pad".into(),
+        Text::TestPadExampleTelex => "xin chaof → xin chào".into(),
+        Text::TestPadExampleVni => "xin chao2 → xin chào".into(),
+        Text::TestPadExampleBrackets => "[ ] → ơ ư".into(),
+        Text::TestPadNotVietnamese => {
+            "Switch to Tiếng Việt to type Vietnamese here; other languages pass keys through.".into()
+        }
+        Text::TestPadListenerOff => {
+            "The input method is not running, so keys typed here pass through unchanged.".into()
+        }
     }
 }
