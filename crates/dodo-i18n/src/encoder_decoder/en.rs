@@ -2,28 +2,32 @@
 
 use std::borrow::Cow;
 
-use super::{JwtPart, Text};
+use super::{JwtPart, Span, Text};
 
 pub(crate) fn text(text: Text) -> Cow<'static, str> {
     match text {
         Text::FormatLabel => "Format:".into(),
         Text::EncodeButton => "Encode".into(),
         Text::DecodeButton => "Decode".into(),
-        Text::DecodeJwtButton => "Decode JWT".into(),
         Text::InputLabel => "Input".into(),
         Text::OutputLabel => "Output".into(),
         Text::JwtHeaderLabel => "Header".into(),
         Text::JwtPayloadLabel => "Payload".into(),
-        Text::JwtSignatureLabel => "Signature (not verified)".into(),
+        Text::JwtSignatureLabel => "Signature".into(),
         Text::EncoderInputPlaceholder => {
                 "Paste the text or token to convert here.".into()
             }
         Text::EncoderOutputPlaceholder => "Result appears here.".into(),
-        Text::FormatBase64 => "Base64 (standard)".into(),
-        Text::FormatBase64UrlSafe => "Base64 (URL-safe)".into(),
-        Text::FormatUrl => "URL percent-encoding".into(),
+        Text::FormatBase64 => "Base64".into(),
+        Text::FormatBase64UrlSafe => "Base64URL".into(),
+        Text::FormatUrl => "URL".into(),
         Text::FormatHex => "Hex".into(),
-        Text::FormatJwt => "JWT (decode only)".into(),
+        Text::FormatJwt => "JWT".into(),
+        Text::LiveTag => "Live".into(),
+        Text::CopyResult => "Copy result".into(),
+        Text::JwtNotVerified => "Not verified".into(),
+        Text::JwtValidFor(left) => format!("Valid · {} left", span(left)).into(),
+        Text::JwtExpiredAgo(ago) => format!("Expired · {} ago", span(ago)).into(),
         Text::JwtEncodeUnsupported => {
                 "JWT is decode-only: no signing key is available.".into()
             }
@@ -70,5 +74,15 @@ pub(crate) fn jwt_part(part: JwtPart) -> &'static str {
     match part {
         JwtPart::Header => "header",
         JwtPart::Payload => "payload",
+    }
+}
+
+/// How this language writes a [`Span`].
+pub(crate) fn span(span: Span) -> String {
+    match span {
+        Span::Seconds(n) => format!("{n}s"),
+        Span::Minutes(n) => format!("{n}m"),
+        Span::Hours(n) => format!("{n}h"),
+        Span::Days(n) => format!("{n}d"),
     }
 }

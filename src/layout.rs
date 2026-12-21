@@ -59,7 +59,8 @@
 //! the Database Explorer — its connection and last run time — the Diagram —
 //! its element count and zoom — Mermaid — the tab and its last render — and
 //! the Cleaner — what its scans found — and the JSON formatter — the tab and
-//! whether it parses. The others arrive with their own screens.
+//! whether it parses — and the Encoder/Decoder — the format and a JWT's
+//! algorithm and expiry. The others arrive with their own screens.
 //!
 //! Every tool sits inside the pane's `p_4` gutter except the Diagram, whose
 //! dot-grid canvas runs edge to edge with its controls floating over it.
@@ -1150,6 +1151,7 @@ impl Layout {
             View::Mermaid => self.panes.mermaid.read(cx).status_detail(cx),
             View::Cleaner => self.panes.cleaner.read(cx).status_detail(cx),
             View::JsonFormatter => self.panes.json_formatter.read(cx).status_detail(cx),
+            View::EncoderDecoder => self.panes.encoder_decoder.read(cx).status_detail(cx),
             _ => None,
         }
     }

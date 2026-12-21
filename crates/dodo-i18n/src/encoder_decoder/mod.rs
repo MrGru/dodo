@@ -19,6 +19,17 @@ pub enum JwtPart {
     Payload,
 }
 
+/// How long until, or since, a JWT's `exp`: the largest whole unit only, the
+/// badge being a glance rather than a countdown. Named per language — see
+/// `en::span` and `vi::span`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Span {
+    Seconds(u64),
+    Minutes(u64),
+    Hours(u64),
+    Days(u64),
+}
+
 /// The strings this area owns.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Text {
@@ -26,7 +37,6 @@ pub enum Text {
     FormatLabel,
     EncodeButton,
     DecodeButton,
-    DecodeJwtButton,
     InputLabel,
     OutputLabel,
     JwtHeaderLabel,
@@ -39,6 +49,11 @@ pub enum Text {
     FormatUrl,
     FormatHex,
     FormatJwt,
+    LiveTag,
+    CopyResult,
+    JwtNotVerified,
+    JwtValidFor(Span),
+    JwtExpiredAgo(Span),
 
     // Encoder / decoder errors.
     JwtEncodeUnsupported,

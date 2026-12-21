@@ -2,30 +2,34 @@
 
 use std::borrow::Cow;
 
-use super::{JwtPart, Text};
+use super::{JwtPart, Span, Text};
 
 pub(crate) fn text(text: Text) -> Cow<'static, str> {
     match text {
         Text::FormatLabel => "Định dạng:".into(),
         Text::EncodeButton => "Mã hoá".into(),
         Text::DecodeButton => "Giải mã".into(),
-        Text::DecodeJwtButton => "Giải mã JWT".into(),
         Text::InputLabel => "Đầu vào".into(),
         Text::OutputLabel => "Đầu ra".into(),
         Text::JwtHeaderLabel => "Header".into(),
         Text::JwtPayloadLabel => "Payload".into(),
-        Text::JwtSignatureLabel => "Chữ ký (chưa xác thực)".into(),
+        Text::JwtSignatureLabel => "Chữ ký".into(),
         Text::EncoderInputPlaceholder => {
                 "Dán văn bản hoặc token cần chuyển đổi vào đây.".into()
             }
         Text::EncoderOutputPlaceholder => {
                 "Kết quả hiển thị ở đây.".into()
             }
-        Text::FormatBase64 => "Base64 (chuẩn)".into(),
-        Text::FormatBase64UrlSafe => "Base64 (an toàn cho URL)".into(),
-        Text::FormatUrl => "Mã hoá phần trăm URL".into(),
+        Text::FormatBase64 => "Base64".into(),
+        Text::FormatBase64UrlSafe => "Base64URL".into(),
+        Text::FormatUrl => "URL".into(),
         Text::FormatHex => "Hex".into(),
-        Text::FormatJwt => "JWT (chỉ giải mã)".into(),
+        Text::FormatJwt => "JWT".into(),
+        Text::LiveTag => "Tự động".into(),
+        Text::CopyResult => "Sao chép kết quả".into(),
+        Text::JwtNotVerified => "Chưa xác thực".into(),
+        Text::JwtValidFor(left) => format!("Còn hạn · còn {}", span(left)).into(),
+        Text::JwtExpiredAgo(ago) => format!("Hết hạn · {} trước", span(ago)).into(),
         Text::JwtEncodeUnsupported => {
                 "JWT chỉ hỗ trợ giải mã: không có khoá ký.".into()
             }
@@ -77,5 +81,15 @@ pub(crate) fn jwt_part(part: JwtPart) -> &'static str {
     match part {
         JwtPart::Header => "header",
         JwtPart::Payload => "payload",
+    }
+}
+
+/// How this language writes a [`Span`].
+pub(crate) fn span(span: Span) -> String {
+    match span {
+        Span::Seconds(n) => format!("{n} giây"),
+        Span::Minutes(n) => format!("{n} phút"),
+        Span::Hours(n) => format!("{n} giờ"),
+        Span::Days(n) => format!("{n} ngày"),
     }
 }

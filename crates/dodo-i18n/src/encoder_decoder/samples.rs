@@ -3,7 +3,7 @@
 //! `samples!` also emits an exhaustive `match` over [`Text`], so a variant
 //! with no entry here is a compile error.
 
-use crate::encoder_decoder::JwtPart;
+use crate::encoder_decoder::{JwtPart, Span};
 use crate::tests::{DETAIL, NUMBER, NUMBER_TEXT, Sample, plain, term, with};
 
 use super::Text;
@@ -12,7 +12,6 @@ samples! {
     plain FormatLabel;
     plain EncodeButton;
     plain DecodeButton;
-    plain DecodeJwtButton;
     plain InputLabel;
     plain OutputLabel;
     term JwtHeaderLabel;
@@ -20,11 +19,16 @@ samples! {
     plain JwtSignatureLabel;
     plain EncoderInputPlaceholder;
     plain EncoderOutputPlaceholder;
-    plain FormatBase64;
-    plain FormatBase64UrlSafe;
-    plain FormatUrl;
+    term FormatBase64;
+    term FormatBase64UrlSafe;
+    term FormatUrl;
     term FormatHex;
-    plain FormatJwt;
+    term FormatJwt;
+    plain LiveTag;
+    plain CopyResult;
+    plain JwtNotVerified;
+    with JwtValidFor(Span::Hours(NUMBER as u64)) [NUMBER_TEXT];
+    with JwtExpiredAgo(Span::Days(NUMBER as u64)) [NUMBER_TEXT];
     plain JwtEncodeUnsupported;
     with InvalidHexOddLength(NUMBER) [NUMBER_TEXT];
     with InvalidHexDigit { digit: 'Z', position: NUMBER } ["Z", NUMBER_TEXT];

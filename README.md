@@ -62,7 +62,7 @@ Format, minify, sort keys, and validate JSON as you type, with syntax highlighti
 
 ### Encoder / Decoder
 
-Encode and decode Base64, URL, and Hex data, plus quickly inspect JWT headers and payloads.
+Encode and decode Base64, URL, and Hex data as you type, plus inspect a JWT: its colour-coded parts, header, payload and expiry.
 
 ![Encoder / Decoder](docs/screenshots/encoder-decoder.png)
 
