@@ -55,21 +55,20 @@
 //!
 //! # The actions beside the tools
 //!
-//! **Insert image**, **the hand-drawn toggle**, **the tool lock** and
-//! **Delete** sit past a divider, because none of them is a tool: not one
-//! changes what the next press means. They are here rather than in a second
-//! strip because a palette the user has to find twice is worse than one with a
-//! divider in it.
+//! **Insert image**, **the tool lock** and **Delete** sit past a divider,
+//! because none of them is a tool: not one changes what the next press means.
+//! They are here rather than in a second strip because a palette the user has
+//! to find twice is worse than one with a divider in it.
 //!
-//! The two toggles reuse the active-tool look: filled means on. A second glyph
+//! The tool lock reuses the active-tool look: tinted means on. A second glyph
 //! for the off state would be a second thing to draw, and the state it reports
 //! is exactly the one "this button is on" already means.
 //!
-//! **The hand-drawn toggle is the only one here that is not about the canvas at
-//! all — it is about the document**, and that is why it is on this strip rather
-//! than on the property panel: the panel is a view of the *selection*, and a
-//! document-wide setting reachable only once something is selected is a setting
-//! most users never find. [`sketch_button`] carries the whole argument.
+//! **§13's clean/hand-drawn switch is not here.** It was, as a fourth action;
+//! the redesign gave it its own Clean / Sketch pill at the canvas's top-right
+//! ([`flow`](crate::views::flow)'s `style_island`), because it is about the
+//! document rather than the next press, and a segmented control names both
+//! modes where a filled glyph only said "on".
 //!
 //! Delete is drawn muted and does nothing when the selection is empty. Muted
 //! rather than absent, so the control does not move under the pointer, and
@@ -86,12 +85,11 @@ use gpui_kit::{
 use crate::{
     geometry::{Rect, Vec2},
     interaction::CanvasTool,
-    models::{Color, RenderStyle, SketchStyle},
+    models::Color,
     render::{
         painter::{build_path, from_hsla, to_hsla},
         plan::PathPaint,
         shapes::{self, Outline},
-        sketch,
     },
     runtime::NodeShape,
     views::{
@@ -101,10 +99,30 @@ use crate::{
     },
 };
 
-/// One button's side, in screen pixels. Matches `gpui-component`'s `small`
-/// button height, so a palette sits beside the launcher's own buttons without
-/// looking like a different control.
-const BUTTON_PIXELS: f32 = 28.0;
+/// One button's side, in screen pixels: the redesign's 30 px tool icon.
+const BUTTON_PIXELS: f32 = 30.0;
+
+/// A button's corner radius, concentric inside [`ISLAND_RADIUS`] less the
+/// island's padding.
+const BUTTON_RADIUS: f32 = 8.0;
+
+/// **A floating island's look**, shared by every piece of chrome the canvas
+/// floats over itself — this palette, the Clean / Sketch pill, the zoom pill
+/// and the property panel — so they read as one family. Elevated surface, the
+/// strong hairline, a soft drop shadow and a 12 px radius.
+pub fn island(cx: &App) -> gpui_kit::Div {
+    div()
+        .flex()
+        .items_center()
+        .rounded(px(ISLAND_RADIUS))
+        .border_1()
+        .border_color(cx.theme().input)
+        .bg(cx.theme().popover)
+        .shadow_lg()
+}
+
+/// An island's corner radius.
+pub const ISLAND_RADIUS: f32 = 12.0;
 
 /// The inset the glyph keeps inside its button.
 const GLYPH_INSET: f32 = 7.0;
@@ -137,16 +155,13 @@ pub enum Glyph {
     /// [`CanvasTool`](crate::interaction::CanvasTool)'s own doc for why an
     /// image has no tool.
     Picture,
-    /// **§13's clean/hand-drawn switch**, in either state — one glyph for both,
-    /// for the same reason [`Glyph::Lock`] is one.
-    Sketch,
 }
 
 impl Glyph {
     /// The glyphs that are not a tool's, for the tests. Every *tool's* comes
     /// from [`CanvasTool::ALL`], so there is no second list of the eight.
     #[cfg(test)]
-    const ACTIONS: &'static [Glyph] = &[Glyph::Lock, Glyph::Trash, Glyph::Picture, Glyph::Sketch];
+    const ACTIONS: &'static [Glyph] = &[Glyph::Lock, Glyph::Trash, Glyph::Picture];
 
     /// A short stable name, for the element id. **Not user-facing** — the
     /// labels are `dodo_i18n::flow`'s.
@@ -156,7 +171,6 @@ impl Glyph {
             Glyph::Trash => "delete",
             Glyph::Lock => "tool-lock",
             Glyph::Picture => "insert-image",
-            Glyph::Sketch => "render-style",
         }
     }
 }
@@ -172,16 +186,14 @@ pub struct PaletteState {
     pub tool_locked: bool,
     /// Whether anything is selected. The Delete button is muted when not.
     pub can_delete: bool,
-    /// §13's style, which the hand-drawn toggle shows as filled or not.
-    pub render_style: RenderStyle,
 }
 
 /// **The palette** (§45), as an element the canvas positions over itself.
 ///
 /// Takes the view entity rather than a `Context<FlowView>` because a click
 /// handler is handed an `&mut App` — `gpui-component-recipes` records the same
-/// constraint for `Button::on_click`, and the launcher's style toggle already
-/// captures its entity for it.
+/// constraint for `Button::on_click`, and the canvas's Clean / Sketch pill
+/// captures its entity the same way.
 ///
 /// **[`occlude`](gpui_kit::InteractiveElement::occlude) is the load-bearing line
 /// here**, and its absence was the whole of "picking a tool draws a shape
@@ -193,16 +205,10 @@ pub struct PaletteState {
 /// the canvas underneath, where the freshly armed tool read it as the start of
 /// a creation.
 pub fn palette(view: Entity<FlowView>, state: PaletteState, cx: &App) -> impl IntoElement {
-    div()
+    island(cx)
         .occlude()
-        .flex()
-        .items_center()
-        .gap(px(2.0))
-        .p(px(3.0))
-        .rounded(cx.theme().radius)
-        .border_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().popover)
+        .gap(px(3.0))
+        .p(px(4.0))
         .children(
             CanvasTool::ALL
                 .iter()
@@ -210,7 +216,6 @@ pub fn palette(view: Entity<FlowView>, state: PaletteState, cx: &App) -> impl In
         )
         .child(divider(cx))
         .child(image_button(view.clone(), cx))
-        .child(sketch_button(state.render_style, view.clone(), cx))
         .child(lock_button(state.tool_locked, view.clone(), cx))
         .child(delete_button(state.can_delete, view, cx))
 }
@@ -263,40 +268,6 @@ fn image_button(view: Entity<FlowView>, cx: &App) -> impl IntoElement {
         })
 }
 
-/// **§13's hand-drawn toggle**, as a toggle: filled means the document is
-/// drawn by hand.
-///
-/// Beside the tools rather than in the property panel, and that is the whole of
-/// the placement decision: the panel is a view of *the selection*
-/// ([`properties`](crate::properties)'s section table is indexed by selection
-/// kind and has no row for an empty one), and this is a property of the
-/// **document**. A control that only appears once something is selected would
-/// be a document setting a user can only reach by first picking an element that
-/// has nothing to do with it.
-///
-/// It is an authoring control, not a display preference, so it does not belong
-/// in dodo's Settings dialog either —
-/// [`DocumentSettings`](crate::models::DocumentSettings) states the difference
-/// and names `render_quality` as the one that would go there.
-fn sketch_button(style: RenderStyle, view: Entity<FlowView>, cx: &App) -> impl IntoElement {
-    let next = match style {
-        RenderStyle::Clean => RenderStyle::Sketch,
-        RenderStyle::Sketch => RenderStyle::Clean,
-    };
-
-    shell(Glyph::Sketch, style == RenderStyle::Sketch, true, cx)
-        // No `.action()`: alone among the buttons here this has no key hint,
-        // because `commands::keys` carries no binding for it — and a binding
-        // added there to decorate a tooltip is a binding no handler reads,
-        // which is the objection that table makes to itself.
-        .tooltip(move |window, cx| {
-            Tooltip::new(t(flow::Text::HandDrawnStyle, cx)).build(window, cx)
-        })
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            view.update(cx, |this, cx| this.set_render_style(next, cx));
-        })
-}
-
 /// The tool lock, as a toggle: filled means the tool survives a drawing.
 fn lock_button(locked: bool, view: Entity<FlowView>, cx: &App) -> impl IntoElement {
     shell(Glyph::Lock, locked, true, cx)
@@ -340,7 +311,7 @@ fn shell(
     cx: &App,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let ink = match (selected, enabled) {
-        (true, _) => cx.theme().primary_foreground,
+        (true, _) => cx.theme().primary,
         (false, true) => cx.theme().foreground,
         (false, false) => cx.theme().muted_foreground,
     };
@@ -351,8 +322,12 @@ fn shell(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(cx.theme().radius)
-        .when(selected, |this| this.bg(cx.theme().primary))
+        .rounded(px(BUTTON_RADIUS))
+        .when(selected, |this| this.bg(cx.theme().list_active))
+        .when(!selected && enabled, |this| {
+            let hover = cx.theme().list_hover;
+            this.hover(move |this| this.bg(hover))
+        })
         .child(paint(glyph, ink))
 }
 
@@ -433,12 +408,6 @@ fn strokes(glyph: Glyph, box_: Rect, ink: Color) -> Vec<(Outline, PathPaint)> {
         Glyph::Tool(tool) => tool,
         Glyph::Trash => return trash_glyph(box_).map(|outline| (outline, stroke)).collect(),
         Glyph::Lock => return lock_glyph(box_).map(|outline| (outline, stroke)).collect(),
-        Glyph::Sketch => {
-            return sketch_glyph(box_)
-                .into_iter()
-                .map(|outline| (outline, stroke))
-                .collect();
-        }
         Glyph::Picture => {
             // The frame is the canvas's own rectangle builder, for the module
             // doc's reason: it is the shape the action creates. What the frame
@@ -596,52 +565,6 @@ pub fn lock_glyph(box_: Rect) -> impl Iterator<Item = Outline> {
 
     [shackle, body].into_iter()
 }
-
-/// **The hand-drawn toggle's glyph: a rectangle drawn by §13's own hand.**
-///
-/// The module's rule, applied to the one button that is not about a shape at
-/// all — it borrows [`render::sketch`](crate::render::sketch), the generator
-/// that draws the canvas when this toggle is on, rather than picturing it. A
-/// change to how the hand wobbles changes this button with it, and there is no
-/// second drawing of "hand-drawn" to keep in step.
-///
-/// **Two constants make that safe at 14 px.** The canvas's own hand is a 2 px
-/// tremor, which on a button is most of the glyph, so [`GLYPH_HAND`] is the
-/// same hand at a lower roughness and [`SKETCH_GLYPH_MARGIN`] leaves it room
-/// to wobble inside the button — `tests::no_glyph_leaves_its_button` is what
-/// holds those two in a working relationship. The seed is fixed, so the button
-/// draws the same wobble every frame rather than shimmering.
-pub fn sketch_glyph(box_: Rect) -> Vec<Outline> {
-    let margin = Vec2::new(
-        box_.size.x * SKETCH_GLYPH_MARGIN,
-        box_.size.y * SKETCH_GLYPH_MARGIN,
-    );
-    let inner = Rect::new(
-        box_.origin + margin,
-        Vec2::new(box_.size.x - margin.x * 2.0, box_.size.y - margin.y * 2.0),
-    );
-
-    match shapes::outline_for_node(NodeShape::Rectangle, inner, 0.0) {
-        Some(outline) => sketch::strokes(&outline, &GLYPH_HAND, SKETCH_GLYPH_SEED),
-        None => Vec::new(),
-    }
-}
-
-/// The hand the glyph is drawn with: the canvas's default at a third of its
-/// roughness, because [`SketchStyle::DEFAULT`]'s 2 px tremor is sized for a
-/// node rather than for a 14 px button.
-const GLYPH_HAND: SketchStyle = SketchStyle {
-    roughness: 0.55,
-    ..SketchStyle::DEFAULT
-};
-
-/// The room the wobble is given inside the button, as a fraction of the glyph
-/// box on each side. Comfortably more than [`GLYPH_HAND`]'s worst excursion —
-/// jitter plus bow, both scaled by its roughness.
-const SKETCH_GLYPH_MARGIN: f32 = 0.16;
-
-/// A fixed seed, so the button is the same button every frame.
-const SKETCH_GLYPH_SEED: u64 = 0x_C0FF_EE00_5EED_1234;
 
 /// The Text tool's glyph: a serif capital A, stroked.
 ///
@@ -825,42 +748,6 @@ mod tests {
             assert!(
                 !labels[index + 1..].contains(label),
                 "two tools share the label {label:?}"
-            );
-        }
-    }
-
-    /// **The hand-drawn toggle is drawn by the hand, not by a picture of one.**
-    ///
-    /// Two things it would silently become otherwise. With
-    /// [`GLYPH_HAND`]'s roughness at zero, [`sketch::strokes`] returns the
-    /// canonical outline and the button draws a plain rectangle — which is the
-    /// *rectangle tool's* glyph, the collision the module doc calls worse than
-    /// no button. And with one stroke instead of two it stops reading as a line
-    /// gone over twice, which is the whole look it is advertising.
-    #[test]
-    fn the_hand_drawn_glyph_is_drawn_by_the_hand() {
-        let sketched = sketch_glyph(BOX);
-        assert_eq!(sketched.len(), GLYPH_HAND.strokes() as usize);
-
-        let margin = Vec2::new(
-            BOX.size.x * SKETCH_GLYPH_MARGIN,
-            BOX.size.y * SKETCH_GLYPH_MARGIN,
-        );
-        let clean = shapes::outline_for_node(
-            NodeShape::Rectangle,
-            Rect::new(
-                BOX.origin + margin,
-                Vec2::new(BOX.size.x - margin.x * 2.0, BOX.size.y - margin.y * 2.0),
-            ),
-            0.0,
-        )
-        .expect("a rectangle has an outline");
-
-        for pass in &sketched {
-            assert_ne!(
-                pass.commands(),
-                clean.commands(),
-                "the toggle is drawing a clean rectangle"
             );
         }
     }

@@ -18,7 +18,7 @@
 //! - **Document settings are the document's, but not an element's.** The render
 //!   style, the sketch parameters and the routing options are per-document
 //!   knobs rather than per-element edits; §30's list has no command for them,
-//!   and the launcher's clean/sketch toggle would otherwise fill the undo stack
+//!   and a clean/sketch toggle would otherwise fill the undo stack
 //!   with view-mode changes. They are named methods here, enumerable in one
 //!   place, rather than a `settings_mut` that hands out the whole struct.
 //!

@@ -305,8 +305,8 @@
 //! with the document and is the author's choice rather than the viewer's, so
 //! changing it is an edit: it travels [`commands::EditCommand::SetRenderStyle`]
 //! — the one variant that names no element — and lands on the undo stack like
-//! any other change. The palette's hand-drawn toggle
-//! ([`views::palette`]'s `sketch_button`) is where a user reaches it; the
+//! any other change. The canvas's Clean / Sketch pill
+//! ([`views::flow`]'s `style_island`) is where a user reaches it; the
 //! property panel is not, because that panel is a view of the selection and
 //! this is a property of the document.
 //!

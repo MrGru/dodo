@@ -16,8 +16,9 @@
 //! ```text
 //! div  ── canvas()      the painted half: grid, edges, bodies, dots, labels
 //!     ├─ absolute layer the rich half: node elements, handles, selection ring and grips
-//!     ├─ absolute layer §45's tool palette
-//!     └─ absolute layer the contextual property panel
+//!     └─ absolute layer the floating islands: §45's palette (top centre), the
+//!                       Clean / Sketch pill (top right), the contextual property
+//!                       panel (right) and the zoom pill (bottom right)
 //! ```
 //!
 //! [`palette`] and [`properties`] are a third thing again: chrome rather than

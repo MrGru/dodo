@@ -117,14 +117,17 @@
 //! camera, and `CommitBoxSelect` needs the spatial broad phase to say what its
 //! rectangle contains.
 
+use std::cell::Cell;
 use std::sync::{Arc, OnceLock};
 
 use dodo_i18n::{flow, t};
 use gpui_kit::component::{
-    ActiveTheme, Sizable as _, WindowExt as _,
+    ActiveTheme, IconName, Sizable as _, WindowExt as _,
+    button::{Button, ButtonVariants as _},
     input::{Input, InputState, Textarea, TextareaState},
     notification::Notification,
     slider::{SliderEvent, SliderState},
+    tab::{Tab, TabBar},
 };
 use gpui_kit::{
     App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Focusable, Hitbox, HitboxBehavior,
@@ -428,6 +431,12 @@ pub struct FlowView {
     /// from a settled camera (re-tessellate, be correct) — see
     /// [`crate::render::cache`].
     zooming: bool,
+    /// The status bar's element count, stamped with the editor revision it was
+    /// counted at. Counting walks every slot, so it is redone only when the
+    /// document changes rather than on every shell repaint — the root
+    /// `AGENTS.md`'s cheap-`render` contract. A `Cell` because the shell reads
+    /// it through `&self`.
+    element_count: Cell<Option<(u64, usize)>>,
     /// Whether [`reporting`]'s one-shot line has been printed.
     reported: bool,
 
@@ -574,6 +583,7 @@ impl FlowView {
             hovered: None,
             pane: Vec2::ZERO,
             zooming: false,
+            element_count: Cell::new(None),
             reported: false,
             text_ink: None,
             fonts: None,
@@ -1549,7 +1559,6 @@ impl FlowView {
             tool: self.interaction.tool(),
             tool_locked: self.interaction.tool_locked(),
             can_delete: self.can_delete(),
-            render_style: self.render_style(),
         }
     }
 
@@ -1566,6 +1575,50 @@ impl FlowView {
         }
     }
 
+    /// One zoom notch in (`steps` positive) or out, about the pane's centre:
+    /// the zoom pill's − and +. A wheel notch anchors at the cursor; a button
+    /// has no cursor over the canvas, so the centre of what is shown is the
+    /// point that stays put. Not flagged as a live gesture, so the frame after
+    /// re-tessellates rather than scaling the cached geometry.
+    pub fn zoom_steps(&mut self, steps: i32, cx: &mut Context<Self>) {
+        self.viewport.zoom_steps(self.pane / 2.0, steps);
+        cx.notify();
+    }
+
+    /// The zoom as the pill and the status bar print it.
+    fn zoom_percent(&self) -> u32 {
+        (self.viewport.zoom() * 100.0).round() as u32
+    }
+
+    /// **The shell status bar's Diagram line**: live elements, then the zoom.
+    ///
+    /// Read by the shell in its own `render`, so it has to be cheap: the zoom
+    /// is a field, and the element count — a walk over every slot, because
+    /// removal is a tombstone — is cached against
+    /// [`FlowEditor::revision`], which moves on every change that could alter
+    /// it (an edit, an undo, a board switch's `load_document`) and on nothing
+    /// else.
+    pub fn status_detail(&self, cx: &App) -> SharedString {
+        let revision = self.editor.revision();
+        let elements = match self.element_count.get() {
+            Some((counted_at, count)) if counted_at == revision => count,
+            _ => {
+                let world = self.editor.world();
+                let count =
+                    world.nodes().live_indices().count() + world.edges().live_indices().count();
+                self.element_count.set(Some((revision, count)));
+                count
+            }
+        };
+        t(
+            flow::Text::Status {
+                elements,
+                zoom: self.zoom_percent(),
+            },
+            cx,
+        )
+    }
+
     // ---- painting -------------------------------------------------------
 
     /// Pulls the grid's colours out of the active theme.
@@ -1575,10 +1628,11 @@ impl FlowView {
     /// startup would stay dark on a light theme until the app restarted.
     fn sync_theme(&mut self, cx: &App) -> SceneInk {
         let theme = cx.theme();
-        let border = from_hsla(theme.border);
-
-        self.grid.minor.color = border.with_alpha(border.a * 0.55);
-        self.grid.major.color = border;
+        // The redesign's dot grid: the muted ink, faint, with the every-fifth
+        // major dot only a touch stronger so the field reads as one texture.
+        let dot = from_hsla(theme.muted_foreground);
+        self.grid.minor.color = dot.with_alpha(0.16);
+        self.grid.major.color = dot.with_alpha(0.26);
 
         SceneInk {
             fill: from_hsla(theme.secondary),
@@ -3512,6 +3566,93 @@ fn editor_band(label: Rect, align: TextAlign, font_size: f32, line: f32) -> Rect
     )
 }
 
+/// **§13's clean/hand-drawn switch**, as the top-right Clean / Sketch pill.
+///
+/// Canvas chrome rather than a property-panel row, because it is a setting
+/// of the **document**: the panel is a view of the *selection* and has no
+/// row for an empty one, so a switch there would be reachable only by
+/// first selecting something unrelated. It is an authoring control, not a
+/// display preference, so it is not in dodo's Settings either —
+/// [`DocumentSettings`](crate::models::DocumentSettings) states the
+/// difference. No key binding: `commands::keys` carries none for it.
+fn style_island(style: RenderStyle, view: Entity<FlowView>, cx: &App) -> impl IntoElement {
+    let selected = match style {
+        RenderStyle::Clean => 0,
+        RenderStyle::Sketch => 1,
+    };
+    palette::island(cx).occlude().p(px(3.0)).child(
+        TabBar::new("flow-render-style")
+            .segmented()
+            .small()
+            .selected_index(selected)
+            .child(Tab::new().label(t(flow::Text::StyleClean, cx)))
+            .child(Tab::new().label(t(flow::Text::StyleSketch, cx)))
+            .on_click(move |index: &usize, _, cx| {
+                let style = match index {
+                    0 => RenderStyle::Clean,
+                    _ => RenderStyle::Sketch,
+                };
+                view.update(cx, |this, cx| this.set_render_style(style, cx));
+            }),
+    )
+}
+
+/// **The zoom pill**, bottom-right: −, the zoom as a percentage, +, and
+/// Fit. The percentage is a reading of the viewport, never stored, so a
+/// wheel or a pinch moves it as well.
+fn zoom_island(percent: u32, view: Entity<FlowView>, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let step = |id: &'static str, icon: IconName, tip: flow::Text, steps: i32| {
+        let view = view.clone();
+        Button::new(id)
+            .ghost()
+            .xsmall()
+            .icon(icon)
+            .tooltip(t(tip, cx))
+            .on_click(move |_, _, cx| {
+                view.update(cx, |this, cx| this.zoom_steps(steps, cx));
+            })
+    };
+    palette::island(cx)
+        .occlude()
+        .gap(px(2.0))
+        .p(px(3.0))
+        .child(step(
+            "flow-zoom-out",
+            IconName::Minus,
+            flow::Text::ZoomOut,
+            -1,
+        ))
+        .child(
+            div()
+                .min_w(px(44.0))
+                .text_center()
+                .font_family(theme.mono_font_family.clone())
+                .text_size(px(11.0))
+                .text_color(theme.muted_foreground)
+                .child(t(flow::Text::ZoomPercent(percent), cx)),
+        )
+        .child(step("flow-zoom-in", IconName::Plus, flow::Text::ZoomIn, 1))
+        .child(
+            Button::new("flow-zoom-fit")
+                .ghost()
+                .xsmall()
+                .label(t(flow::Text::ZoomToFit, cx))
+                .on_click(move |_, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.zoom_to_fit();
+                        cx.notify();
+                    });
+                }),
+        )
+}
+
+/// How far the floating islands sit in from the pane's edges.
+const ISLAND_INSET_PIXELS: f32 = 14.0;
+
+/// The space between two floating islands.
+const ISLAND_GAP_PIXELS: f32 = 8.0;
+
 impl Focusable for FlowView {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -3643,39 +3784,72 @@ impl Render for FlowView {
                             .children(handles)
                             .children(grips),
                     )
-                    // **§45's palette.** Chrome rather than content, so it sits above
-                    // the rich layer and is positioned against the pane rather than
-                    // against the document — a control anchored in world space would
-                    // pan away from the user.
+                    // **The floating islands** — §45's palette, the Clean / Sketch
+                    // pill, the contextual property panel and the zoom pill. Chrome
+                    // rather than content, so they sit above the rich layer and are
+                    // laid out against the pane rather than the document: a control
+                    // anchored in world space would pan away from the user.
+                    //
+                    // One flex column rather than four absolute boxes, so a narrow
+                    // pane cannot stack two islands on top of each other. The top
+                    // row centres the palette between two equal growing sides;
+                    // when the palette and the pill no longer fit on one line the
+                    // pill's side wraps under it, still right-aligned, and the
+                    // panel below starts after whichever row is last. The column
+                    // itself has no listener and so no hitbox: only the islands,
+                    // each `occlude()`d, take a press away from the canvas.
                     .child(
                         div()
                             .absolute()
-                            .top(px(12.0))
-                            .left(px(12.0))
-                            .child(palette::palette(cx.entity(), self.palette_state(), cx)),
-                    )
-                    // **The contextual property panel** (Phase 11), beside the palette
-                    // and under it. Chrome, like the palette, and `children` rather
-                    // than `child` for the same reason the caret is: a canvas with
-                    // nothing selected builds no panel at all.
-                    .children(panel.map(|state| {
-                        div()
-                            .absolute()
-                            .top(px(properties::PANEL_TOP_PIXELS))
-                            .bottom(px(properties::PANEL_BOTTOM_PIXELS))
-                            .left(px(12.0))
-                            .min_h(px(properties::PANEL_MIN_PIXELS))
-                            .child(properties::panel(
-                                cx.entity(),
-                                &state,
-                                self.prompt
-                                    .as_ref()
-                                    .map(|prompt| (prompt.kind, &prompt.input)),
-                                &self.opacity,
-                                &self.panel_scroll,
-                                cx,
+                            .inset_0()
+                            .p(px(ISLAND_INSET_PIXELS))
+                            .flex()
+                            .flex_col()
+                            .gap(px(ISLAND_GAP_PIXELS))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_start()
+                                    .gap(px(ISLAND_GAP_PIXELS))
+                                    .child(div().flex_1())
+                                    .child(palette::palette(cx.entity(), self.palette_state(), cx))
+                                    .child(
+                                        div().flex_1().flex().justify_end().child(style_island(
+                                            self.render_style(),
+                                            cx.entity(),
+                                            cx,
+                                        )),
+                                    ),
+                            )
+                            // **The contextual property panel** (Phase 11), on the
+                            // right under the pill. `children` rather than `child`
+                            // for the same reason the caret is: a canvas with nothing
+                            // selected builds no panel at all.
+                            .child(div().flex_1().min_h_0().flex().justify_end().children(
+                                panel.map(|state| {
+                                    div()
+                                        .h_full()
+                                        .min_h(px(properties::PANEL_MIN_PIXELS))
+                                        .child(properties::panel(
+                                            cx.entity(),
+                                            &state,
+                                            self.prompt
+                                                .as_ref()
+                                                .map(|prompt| (prompt.kind, &prompt.input)),
+                                            &self.opacity,
+                                            &self.panel_scroll,
+                                            cx,
+                                        ))
+                                }),
                             ))
-                    }))
+                            .child(div().flex().justify_end().child(zoom_island(
+                                self.zoom_percent(),
+                                cx.entity(),
+                                cx,
+                            ))),
+                    )
                     // **§9's caret, above everything.** `children` rather than `child`
                     // so an idle canvas builds no element at all — text editing costs
                     // one `Option` when nobody is typing.
@@ -4425,6 +4599,8 @@ mod tests {
             include_str!("flow.rs"),
             "fn text_editor_element(",
         ),
+        ("views/flow.rs", include_str!("flow.rs"), "fn style_island("),
+        ("views/flow.rs", include_str!("flow.rs"), "fn zoom_island("),
     ];
 
     /// The body of `needle`'s function: from its signature to the first line

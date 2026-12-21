@@ -113,12 +113,6 @@ const SWATCH_PIXELS: f32 = 26.0;
 /// its widest row and the section labels would sit under a ragged edge.
 pub const PANEL_PIXELS: f32 = 214.0;
 
-/// The panel's top edge: below the palette, with eight pixels between them.
-pub const PANEL_TOP_PIXELS: f32 = 52.0;
-
-/// The panel's bottom inset, matching the canvas chrome's left and top insets.
-pub const PANEL_BOTTOM_PIXELS: f32 = 12.0;
-
 /// The smallest useful height for the panel stack. dodo's supported pane is
 /// taller; this floor keeps a pathologically short host from collapsing it.
 pub const PANEL_MIN_PIXELS: f32 = 160.0;
@@ -243,8 +237,8 @@ pub fn panel(
         .map(|section| row(*section, state, view.clone(), opacity, cx))
         .collect();
 
-    // The absolutely positioned parent pins both its top and bottom, so this
-    // stack takes that definite height on every resize. The card remains
+    // The parent is the canvas chrome's flex row between the top islands and
+    // the zoom pill, so this stack takes that definite height on every resize. The card remains
     // content-sized up to that ceiling, then shrinks for the pane or prompt.
     // It remains one scrolling column: a row that moved between columns as the
     // window resized would be a row nobody could find twice.
@@ -265,10 +259,11 @@ pub fn panel(
                 .relative()
                 .flex()
                 .flex_col()
-                .rounded(cx.theme().radius)
+                .rounded(px(palette::ISLAND_RADIUS))
                 .border_1()
-                .border_color(cx.theme().border)
+                .border_color(cx.theme().input)
                 .bg(cx.theme().popover)
+                .shadow_lg()
                 .child(
                     div()
                         .id("flow-properties-scroll")

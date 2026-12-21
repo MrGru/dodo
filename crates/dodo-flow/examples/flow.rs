@@ -15,10 +15,10 @@
 //!
 //! # What you can do in the window
 //!
-//! **Start at the palette, top left.** It is §45's tool strip and it decides
+//! **Start at the palette, top centre.** It is §45's tool strip and it decides
 //! what a left press means; the eight buttons are Select, Hand, Rectangle,
 //! Diamond, Ellipse, Arrow, Line and Graph node, in that order, each drawn as
-//! the shape it creates. The active one is filled.
+//! the shape it creates. The active one is tinted.
 //!
 //! | Tool gesture | Effect |
 //! |---|---|
@@ -102,7 +102,7 @@
 //! # §32's property panel, and the eight things only a person can check
 //!
 //! The window opens with a node already selected, so the panel is on screen
-//! from the first frame, under the tool palette on the left. **This is the most
+//! from the first frame, on the right under the Clean / Sketch pill. **This is the most
 //! visual phase the canvas has had**, and an unattended GPUI window on macOS
 //! presents its first frame and then stops — so what a test can say is that the
 //! right rows are chosen, that every control writes what it claims and that the
@@ -418,28 +418,12 @@
 //! | `DODO_FLOW_INSTRUMENT=1` | record §39's probes; read them with `FlowView::instruments` |
 //! | `DODO_FLOW_REPORT=1` | print one line after the first painted frame: §15's rung, §16's element count, §23's cache |
 //! | `DODO_FLOW_ZOOM=z` | open at this zoom, to see the LOD ladder without touching the trackpad |
-//! | `DODO_FLOW_SKETCH=1` | open hand-drawn (§13), the same as clicking **Sketch** |
-//!
-//! # The launcher's own two buttons are English on purpose
-//!
-//! The canvas's strings go through `dodo_i18n::flow` from Phase 9 on, and
-//! **this file's do not**. The Clean/Sketch toggle here is a developer harness:
-//! it is an `examples/` target no shipped build runs, `i18n_lint` does not scan
-//! it, and giving *these two buttons* catalogue entries would put two strings in
-//! the app's catalogue that nothing draws — the same objection `commands::keys`
-//! makes to a binding no code reads.
-//!
-//! **The render style itself is no longer harness-only.** It became a real
-//! control — the hand-drawn toggle on the tool palette, beside the tool lock —
-//! so its string was added then, with a caller: `dodo_i18n::flow`'s
-//! `HandDrawnStyle`, drawn by `views::palette`'s `sketch_button`. That control
-//! is one toggle rather than two buttons, so it needs one string and neither of
-//! this file's; these two stay untranslated for the reason above, which is
-//! about *these buttons* rather than about the feature they reach.
+//! | `DODO_FLOW_SKETCH=1` | open hand-drawn (§13), the same as clicking the pill's **Sketch** |
 //!
 //! # The clean/sketch toggle
 //!
-//! The two buttons at the top right switch §13's render style. **It is a
+//! The canvas's own Clean / Sketch pill, at its top right, switches §13's
+//! render style. **It is a
 //! renderer strategy, not a document type**: the click writes one field and
 //! asks for a repaint — no element is created, moved or rewritten, which
 //! `runtime::world`'s `switching_render_style_touches_no_element` asserts and
@@ -449,11 +433,10 @@
 //! **Cheap to draw is not the same as free to change**, and the app's own
 //! control is where that shows: `FlowEditor::set_render_style` records an
 //! `EditCommand::SetRenderStyle` on the undo stack, because the style is saved
-//! with the document and is the author's choice. These two buttons take the
-//! same path — they call `FlowView::set_render_style` — so `Cmd+Z` in this
-//! launcher steps back over a click on them too.
+//! with the document and is the author's choice, so `Cmd+Z` steps back over a
+//! click on the pill too.
 //!
-//! Zoom out past 0.35 and the buttons stop making a difference: the ladder
+//! Zoom out past 0.35 and the pill stops making a difference: the ladder
 //! degrades sketch to clean below the zoom at which a 2 px wobble is visible.
 //! That is [`render::lod`]'s decision, and the same rung drops it on a scene
 //! with too many visible bodies to draw by hand.
@@ -481,10 +464,7 @@ use dodo_flow::{
     },
     render::registry::GenericKind,
 };
-use gpui_kit::component::{
-    ActiveTheme, Root, Sizable,
-    button::{Button, ButtonVariants},
-};
+use gpui_kit::component::{ActiveTheme, Root};
 use gpui_kit::{
     AppContext, AssetSource, Context, Entity, IntoElement, ParentElement, QuitMode, Render,
     SharedString, Styled, Window, WindowOptions, div, px, size,
@@ -920,30 +900,6 @@ struct FlowWindow {
     timer: Option<FrameTimer>,
 }
 
-/// One half of the clean/sketch toggle.
-///
-/// The entity is captured rather than reached through `cx.listener`, because a
-/// `Button`'s click handler is handed an `&mut App` and not a `Context<Self>` —
-/// see `gpui-component-recipes`.
-fn style_button(
-    id: &'static str,
-    label: &'static str,
-    style: RenderStyle,
-    flow: Entity<FlowView>,
-    current: RenderStyle,
-) -> Button {
-    let button = Button::new(id).small().label(label);
-    let button = if current == style {
-        button.primary()
-    } else {
-        button.ghost()
-    };
-
-    button.on_click(move |_, _, cx| {
-        flow.update(cx, |view, cx| view.set_render_style(style, cx));
-    })
-}
-
 impl Render for FlowWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(timer) = self.timer.as_mut() {
@@ -955,39 +911,12 @@ impl Render for FlowWindow {
             window.request_animation_frame();
         }
 
-        let current = self.flow.read(cx).render_style();
-
         div()
             .size_full()
             .relative()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.flow.clone())
-            .child(
-                // §13's toggle. Absolutely positioned over the canvas rather
-                // than in a bar beside it: the launcher's whole job is to show
-                // the canvas, and the canvas measures its own pane.
-                div()
-                    .absolute()
-                    .top(px(12.0))
-                    .right(px(12.0))
-                    .flex()
-                    .gap(px(6.0))
-                    .child(style_button(
-                        "flow-style-clean",
-                        "Clean",
-                        RenderStyle::Clean,
-                        self.flow.clone(),
-                        current,
-                    ))
-                    .child(style_button(
-                        "flow-style-sketch",
-                        "Sketch",
-                        RenderStyle::Sketch,
-                        self.flow.clone(),
-                        current,
-                    )),
-            )
     }
 }
 

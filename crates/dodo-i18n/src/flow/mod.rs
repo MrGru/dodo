@@ -49,11 +49,24 @@ pub enum Text {
     /// The tool lock: with it on, finishing a drawing keeps the tool rather
     /// than returning to Select.
     KeepToolActive,
-    /// §13's clean/hand-drawn switch, on the palette. Phrased as what turning
-    /// it on does rather than as the name of a mode, because the button has one
-    /// glyph for both states and its fill is what says which one is on — the
-    /// same shape the tool lock's string takes, for the same reason.
-    HandDrawnStyle,
+    // ---- the floating islands around the canvas ----
+    /// §13's clean/hand-drawn switch: the two segments of the top-right pill.
+    /// Named as modes, because a segmented control shows both and highlights
+    /// the one that is on.
+    StyleClean,
+    StyleSketch,
+    /// The zoom pill's tooltips and its frame-everything button.
+    ZoomOut,
+    ZoomIn,
+    ZoomToFit,
+    /// The zoom pill's reading. Its own string because where the sign goes is
+    /// a language's business.
+    ZoomPercent(u32),
+    /// The shell status bar's Diagram line: live elements, then the zoom.
+    Status {
+        elements: usize,
+        zoom: u32,
+    },
 
     // ---- the contextual property panel (Phase 11) ----
     //
