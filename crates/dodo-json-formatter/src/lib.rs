@@ -23,11 +23,15 @@
 //! every tab answers `closable() == false`, which withdraws all of the dock's
 //! own close paths, and draws its own X and menu entry ([`tab`]), both ending
 //! in [`JsonFormatter::request_close`].
+//!
+//! Each tab's toolbar, live validity badge and Split Tree are [`tab`]'s; the
+//! shell's status bar reads the badge through [`JsonFormatter::status_detail`].
 
 use std::time::Duration;
 
 use dodo_i18n as i18n;
 
+mod outline;
 mod persist;
 mod tab;
 
@@ -365,6 +369,21 @@ impl JsonFormatter {
     /// still opens, with the same banner and diagnostic Format would show.
     pub fn accept_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         self.open_text(text, window, cx);
+    }
+
+    /// The status bar's figures: the tab last used and what its badge says.
+    pub fn status_detail(&self, cx: &App) -> Option<SharedString> {
+        let tab = self
+            .last
+            .as_ref()
+            .and_then(WeakEntity::upgrade)
+            .or_else(|| self.tabs.first().cloned())?;
+        let tab = tab.read(cx);
+        let title = t(json_formatter::Text::TabTitle(tab.number), cx);
+        Some(match tab.badge_text(cx) {
+            Some(badge) => format!("{title} · {badge}").into(),
+            None => title,
+        })
     }
 
     /// Takes the clipboard if it holds a JSON document. `false` leaves the

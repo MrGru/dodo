@@ -58,7 +58,8 @@
 //! response — and so does Docker — its engine and running/stopped counts — and
 //! the Database Explorer — its connection and last run time — the Diagram —
 //! its element count and zoom — Mermaid — the tab and its last render — and
-//! the Cleaner — what its scans found. The others arrive with their own screens.
+//! the Cleaner — what its scans found — and the JSON formatter — the tab and
+//! whether it parses. The others arrive with their own screens.
 //!
 //! Every tool sits inside the pane's `p_4` gutter except the Diagram, whose
 //! dot-grid canvas runs edge to edge with its controls floating over it.
@@ -1148,6 +1149,7 @@ impl Layout {
             View::Diagram => Some(self.panes.diagram.read(cx).status_detail(cx)),
             View::Mermaid => self.panes.mermaid.read(cx).status_detail(cx),
             View::Cleaner => self.panes.cleaner.read(cx).status_detail(cx),
+            View::JsonFormatter => self.panes.json_formatter.read(cx).status_detail(cx),
             _ => None,
         }
     }

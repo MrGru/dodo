@@ -1,31 +1,59 @@
 //! One JSON document: an editor, its own indent setting and its own error, as
 //! a panel in the workspace's dock.
+//!
+//! The toolbar is the redesign's: Format / Minify / Sort Keys, the indent
+//! dropdown and a live validity badge on the left; the Split Tree / Raw Only
+//! switch and Copy on the right. The badge and the tree follow the text
+//! [`CHECK_DELAY`] after the last keystroke rather than on every one, so a
+//! large document does not re-parse per character. Everything that does not
+//! need a window lives in [`crate::outline`].
+//!
+//! The tree sits beside the editor, or under it when the window is narrower
+//! than [`NARROW_WIDTH`] — the same breakpoint the design stacks its panes at.
 
-use gpui_kit::component::button::{Button, ButtonVariants};
+use std::collections::HashSet;
+use std::time::Duration;
+
+use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_kit::component::dock::{
     BasePanel, Panel, PanelControl, PanelEvent, PanelInfo, PanelState, TabGroup,
 };
 use gpui_kit::component::highlighter::{Diagnostic, DiagnosticSeverity};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent, Paste, Position};
+use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
-use gpui_kit::component::{ActiveTheme, IconName, IndexPath, Sizable, h_flex, v_flex};
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::tree::{TreeEvent, TreeState, tree};
+use gpui_kit::component::{
+    ActiveTheme, Icon, IconName, IndexPath, Selectable as _, Sizable, StyledExt as _, h_flex,
+    v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use serde::Serialize as _;
-
 use crate::i18n::{Language, LanguageExt, Str, json_formatter, shared, t};
+use crate::outline::{self, Kind, Rewrite, Validity};
 use crate::persist::{MAX_TAB_BYTES, TAB_PANEL};
 use crate::{JsonFormatter, TabData, is_json_document};
 
 /// The indentation width options offered in the dropdown, in spaces.
 const INDENT_OPTIONS: [usize; 3] = [2, 3, 4];
 
-/// A code editor plus a "Format" button and an indent-width dropdown.
-/// Formatting pretty-prints the editor contents in place; invalid JSON surfaces
-/// the parser error both as a message and as an inline diagnostic (wavy
-/// underline) at the offending location.
+/// How long the text must be still before the badge and the tree catch up.
+pub(crate) const CHECK_DELAY: Duration = Duration::from_millis(150);
+
+/// Below this window width the tree goes under the editor instead of beside it.
+const NARROW_WIDTH: f32 = 960.;
+
+/// One tree level's indent, and the row's own left padding.
+const TREE_INDENT: f32 = 14.;
+const TREE_PADDING: f32 = 8.;
+
+/// A code editor, its toolbar and, unless switched to Raw Only, a tree of the
+/// document. Format, Minify and Sort Keys rewrite the editor in place; invalid
+/// JSON surfaces the parser error both as a message and as an inline
+/// diagnostic (wavy underline) at the offending location.
 ///
 /// The error is kept as a [`Str`] rather than a rendered string so that it is
 /// re-translated when the language changes while it is on screen.
@@ -40,11 +68,23 @@ pub(crate) struct JsonTab {
     pub(crate) input: Entity<EditorState>,
     pub(crate) indent: Entity<SelectState<Vec<SharedString>>>,
     pub(crate) error: Option<Str>,
+    /// What the badge says, as of the last check.
+    pub(crate) validity: Validity,
+    /// The view switch: the editor alone rather than beside the tree.
+    pub(crate) raw_only: bool,
+    pub(crate) tree: Entity<TreeState>,
+    /// The tree holds a document. It keeps the last one that parsed while the
+    /// text is invalid, as the design does, so typing does not blank it.
+    pub(crate) has_tree: bool,
+    /// Pointers of the branches the user folded, kept across edits.
+    collapsed: HashSet<SharedString>,
+    /// The pending debounced check. Dropping it cancels it.
+    check: Option<Task<()>>,
     /// The language the editor placeholder and dropdown labels were built for.
     /// Those live inside library state rather than being rebuilt every frame,
     /// so [`Self::sync_language`] pushes new text into them when this goes stale.
     language: Language,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 /// A restored panel's saved state. `persist::read` has already refused a file
@@ -59,6 +99,7 @@ pub(crate) fn data_from(info: &PanelInfo) -> TabData {
         indent: INDENT_OPTIONS[0],
         text: String::new(),
         too_large: false,
+        raw_only: false,
     })
 }
 
@@ -84,13 +125,21 @@ impl JsonTab {
 
         let options = indent_options(cx);
         let indent = cx.new(|cx| SelectState::new(options, Some(IndexPath::default()), window, cx));
+        let tree = cx.new(|cx| TreeState::new(cx));
 
         // `set_value` emits neither, so loading and formatting mark their own.
         let subscriptions = [
             cx.subscribe(&input, |this: &mut Self, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.changed(cx);
+                    this.schedule_check(cx);
                 }
+            }),
+            cx.subscribe(&tree, |this: &mut Self, _, event: &TreeEvent, _| {
+                match event {
+                    TreeEvent::Collapsed(id) => this.collapsed.insert(id.clone()),
+                    TreeEvent::Expanded(id) => this.collapsed.remove(id),
+                };
             }),
             cx.subscribe(
                 &indent,
@@ -105,6 +154,12 @@ impl JsonTab {
             input,
             indent,
             error: None,
+            validity: Validity::Empty,
+            raw_only: false,
+            tree,
+            has_tree: false,
+            collapsed: HashSet::new(),
+            check: None,
             language,
             _subscriptions: subscriptions,
         }
@@ -125,6 +180,8 @@ impl JsonTab {
         this.input.update(cx, |state, cx| {
             state.set_value(data.text, window, cx);
         });
+        this.raw_only = data.raw_only;
+        this.refresh(cx);
         if data.too_large {
             this.error = Some(json_formatter::Text::TooLargeToKeep.into());
         }
@@ -241,29 +298,27 @@ impl JsonTab {
             .unwrap_or(INDENT_OPTIONS[0])
     }
 
-    fn pretty_print(value: &serde_json::Value, width: usize) -> String {
-        let indent = " ".repeat(width);
-        let formatter = serde_json::ser::PrettyFormatter::with_indent(indent.as_bytes());
-        let mut buf = Vec::new();
-        let mut ser = serde_json::Serializer::with_formatter(&mut buf, formatter);
-        // Serializing a `serde_json::Value` into a String is infallible.
-        value
-            .serialize(&mut ser)
-            .expect("serializing serde_json::Value cannot fail");
-        String::from_utf8(buf).expect("serde_json emits valid UTF-8")
+    pub(crate) fn format(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.rewrite(Rewrite::Format, window, cx);
     }
 
-    pub(crate) fn format(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Format, Minify or Sort Keys, in place. Text that does not parse is
+    /// left alone and its error shown, the same for all three.
+    pub(crate) fn rewrite(
+        &mut self,
+        rewrite: Rewrite,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.changed(cx);
         let source = self.input.read(cx).value().to_string();
         let width = self.indent_width(cx);
 
-        match serde_json::from_str::<serde_json::Value>(&source) {
-            Ok(value) => {
-                let formatted = Self::pretty_print(&value, width);
+        match outline::rewrite(&source, rewrite, width) {
+            Ok(rewritten) => {
                 self.error = None;
                 self.input.update(cx, |state, cx| {
-                    state.set_value(formatted, window, cx);
+                    state.set_value(rewritten, window, cx);
                     if let Some(diagnostics) = state.diagnostics_mut() {
                         diagnostics.clear();
                     }
@@ -300,7 +355,88 @@ impl JsonTab {
             }
         }
 
+        self.refresh(cx);
+    }
+
+    /// Re-checks the text [`CHECK_DELAY`] after the latest edit.
+    fn schedule_check(&mut self, cx: &mut Context<Self>) {
+        self.check = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CHECK_DELAY).await;
+            _ = this.update(cx, |this, cx| this.refresh(cx));
+        }));
+    }
+
+    /// Brings the badge and the tree up to date with the text. Text that now
+    /// parses also clears a Format error left from before it was fixed.
+    // ponytail: parses on the main thread, ~10 ms per MB; move the parse to
+    // the background executor if large documents make typing stutter.
+    pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).value().to_string();
+        let (validity, value) = outline::check(&text);
+        self.validity = validity;
+        match (validity, value) {
+            (Validity::Empty, _) => self.set_tree(None, cx),
+            (_, Some(value)) => {
+                if !self.raw_only {
+                    self.set_tree(Some(&value), cx);
+                }
+                if self.error.take().is_some() {
+                    self.input.update(cx, |state, _| {
+                        if let Some(diagnostics) = state.diagnostics_mut() {
+                            diagnostics.clear();
+                        }
+                    });
+                }
+            }
+            _ => {}
+        }
         cx.notify();
+    }
+
+    fn set_tree(&mut self, value: Option<&serde_json::Value>, cx: &mut Context<Self>) {
+        let items = value.map_or_else(Vec::new, |value| outline::items(value, &self.collapsed));
+        self.has_tree = value.is_some();
+        self.tree.update(cx, |tree, cx| tree.set_items(items, cx));
+    }
+
+    fn set_raw_only(&mut self, raw_only: bool, cx: &mut Context<Self>) {
+        if self.raw_only == raw_only {
+            return;
+        }
+        self.raw_only = raw_only;
+        self.changed(cx);
+        // The tree is not kept up to date while it is hidden.
+        self.refresh(cx);
+    }
+
+    fn copy(&self, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).value().to_string();
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+
+    /// The badge's caption and colour; `None` for an empty editor.
+    fn badge(&self, cx: &App) -> Option<(SharedString, Hsla)> {
+        match self.validity {
+            Validity::Empty => None,
+            Validity::Valid { bytes } => Some((
+                t(
+                    json_formatter::Text::ValidBadge {
+                        size: outline::size(bytes),
+                    },
+                    cx,
+                ),
+                cx.theme().success,
+            )),
+            Validity::Invalid { line, column } => Some((
+                t(json_formatter::Text::InvalidBadge { line, column }, cx),
+                cx.theme().danger,
+            )),
+        }
+    }
+
+    /// The badge's caption, for the shell's status bar.
+    pub(crate) fn badge_text(&self, cx: &App) -> Option<SharedString> {
+        self.badge(cx).map(|(text, _)| text)
     }
 
     /// Tells the workspace this is the tab a paste from outside it should
@@ -340,6 +476,7 @@ impl BasePanel for JsonTab {
             too_large: too_large
                 || (text.len() == 0
                     && self.error == Some(json_formatter::Text::TooLargeToKeep.into())),
+            raw_only: self.raw_only,
         };
         PanelState {
             info: PanelInfo::panel(serde_json::to_value(data).unwrap_or_default()),
@@ -476,25 +613,7 @@ impl Render for JsonTab {
                     cx.stop_propagation();
                 }
             }))
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        Button::new("format-json")
-                            .primary()
-                            .label(t(shared::Text::FormatButton, cx))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.format(window, cx);
-                            })),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .child(t(json_formatter::Text::IndentLabel, cx)),
-                    )
-                    .child(Select::new(&self.indent).small().w(px(120.))),
-            )
+            .child(self.render_toolbar(cx))
             .when_some(
                 self.error.clone().map(|error| t(error, cx)),
                 |this, error| {
@@ -512,20 +631,200 @@ impl Render for JsonTab {
                     )
                 },
             )
+            .child(self.render_body(window, cx))
+    }
+}
+
+impl JsonTab {
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let rewrite_button = |id: &'static str, label: SharedString, rewrite: Rewrite| {
+            Button::new(id)
+                .label(label)
+                .small()
+                .when(rewrite == Rewrite::Format, |button| button.primary())
+                .when(rewrite != Rewrite::Format, |button| button.outline())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.rewrite(rewrite, window, cx);
+                }))
+        };
+        let badge = self.badge(cx).map(|(label, color)| {
+            Tag::custom(color.opacity(0.14), color, color.opacity(0.))
+                .small()
+                .rounded(px(5.))
+                .child(
+                    div()
+                        .font_semibold()
+                        .text_size(px(10.5))
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .child(label),
+                )
+        });
+
+        h_flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
             .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(cx.theme().border)
+                h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(rewrite_button(
+                        "format-json",
+                        t(shared::Text::FormatButton, cx),
+                        Rewrite::Format,
+                    ))
+                    .child(rewrite_button(
+                        "minify-json",
+                        t(json_formatter::Text::Minify, cx),
+                        Rewrite::Minify,
+                    ))
+                    .child(rewrite_button(
+                        "sort-json-keys",
+                        t(json_formatter::Text::SortKeys, cx),
+                        Rewrite::SortKeys,
+                    ))
                     .child(
-                        Editor::new(&self.input)
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .text_size(cx.theme().mono_font_size)
-                            .size_full(),
+                        div()
+                            .text_sm()
+                            .child(t(json_formatter::Text::IndentLabel, cx)),
+                    )
+                    .child(Select::new(&self.indent).small().w(px(120.)))
+                    .children(badge),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(self.render_view_switch(cx))
+                    .child(
+                        Button::new("copy-json")
+                            .icon(IconName::Copy)
+                            .label(t(json_formatter::Text::Copy, cx))
+                            .small()
+                            .outline()
+                            .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),
                     ),
             )
+    }
+
+    /// Split Tree | Raw Only, the same single-select `ButtonGroup` shape as
+    /// Mermaid's Code | Split | Preview (its doc says why not `ToggleGroup`).
+    fn render_view_switch(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let segment = |id: &'static str, label: SharedString, selected: bool| {
+            let button = Button::new(id).label(label).selected(selected);
+            if selected { button.primary() } else { button }
+        };
+        ButtonGroup::new("json-view")
+            .outline()
+            .compact()
+            .small()
+            .child(segment(
+                "json-split-tree",
+                t(json_formatter::Text::SplitTree, cx),
+                !self.raw_only,
+            ))
+            .child(segment(
+                "json-raw-only",
+                t(json_formatter::Text::RawOnly, cx),
+                self.raw_only,
+            ))
+            .on_click(cx.listener(|this, selected: &Vec<usize>, _, cx| {
+                if let Some(index) = selected.first() {
+                    this.set_raw_only(*index == 1, cx);
+                }
+            }))
+    }
+
+    fn render_body(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (radius, border) = (cx.theme().radius, cx.theme().border);
+        let frame = move || {
+            div()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .rounded(radius)
+                .border_1()
+                .border_color(border)
+        };
+        let editor = frame().child(
+            Editor::new(&self.input)
+                .font_family(cx.theme().mono_font_family.clone())
+                .text_size(cx.theme().mono_font_size)
+                .size_full(),
+        );
+        if self.raw_only {
+            return div().flex().flex_1().min_h_0().child(editor);
+        }
+
+        let narrow = window.viewport_size().width < px(NARROW_WIDTH);
+        let pane = if self.has_tree {
+            self.render_tree(cx).into_any_element()
+        } else {
+            div()
+                .p_3()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(t(json_formatter::Text::TreePlaceholder, cx))
+                .into_any_element()
+        };
+        div()
+            .flex()
+            .when(narrow, |this| this.flex_col())
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .child(editor)
+            .child(frame().py_1().child(pane))
+    }
+
+    fn render_tree(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let mono = theme.mono_font_family.clone();
+        let (muted, key, string, number, literal) = (
+            theme.muted_foreground,
+            theme.cyan,
+            theme.green,
+            theme.yellow,
+            theme.magenta,
+        );
+        tree(&self.tree, move |ix, entry, _selected, _, _| {
+            let item = entry.item();
+            let chevron = entry.is_folder().then(|| {
+                Icon::new(if entry.is_expanded() {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .xsmall()
+                .text_color(muted)
+            });
+            let color = match outline::kind(&item.label) {
+                Kind::Container => muted,
+                Kind::String => string,
+                Kind::Number => number,
+                Kind::Literal => literal,
+            };
+            ListItem::new(ix)
+                .w_full()
+                .pl(px(TREE_INDENT * entry.depth() as f32 + TREE_PADDING))
+                .pr(px(TREE_PADDING))
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .font_family(mono.clone())
+                        .text_size(px(12.))
+                        .whitespace_nowrap()
+                        .child(div().w(px(12.)).flex_shrink_0().children(chevron))
+                        .when_some(outline::key(&item.id), |row, name| {
+                            row.child(div().text_color(key).child(name))
+                                .child(div().text_color(muted).child(":"))
+                        })
+                        .child(div().text_color(color).child(item.label.clone())),
+                )
+        })
+        .size_full()
     }
 }
 

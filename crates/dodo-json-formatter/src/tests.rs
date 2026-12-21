@@ -18,8 +18,9 @@ use gpui_kit::{
 };
 
 use crate::i18n::{Language, LanguageExt as _};
+use crate::outline::{Rewrite, Validity};
 use crate::persist;
-use crate::tab::{JsonTab, close_label};
+use crate::tab::{CHECK_DELAY, JsonTab, close_label};
 use crate::{JsonFormatter, PASTE_CONTEXT, SAVE_DELAY, is_json_document};
 
 /// Stands in for dodo's main pane, which draws the active tool and nothing
@@ -865,4 +866,90 @@ fn text_past_the_total_limit_is_left_out(cx: &mut TestAppContext) {
         })
         .collect();
     assert_eq!(lengths, [size, size, size, size, 0]);
+}
+
+#[gpui_kit::test]
+fn the_badge_and_tree_follow_typing_after_a_pause(cx: &mut TestAppContext) {
+    let (_, formatter, mut cx) = mount(cx);
+    let tab = tabs(&formatter, &mut cx)[0].clone();
+    let insert = |text: &str, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let input = tab.read(cx).input.clone();
+            input.update(cx, |state, cx| state.insert(text, window, cx));
+        });
+        cx.run_until_parked();
+    };
+
+    insert("{\"a\": [1", &mut cx);
+    cx.read(|cx| assert_eq!(tab.read(cx).validity, Validity::Empty, "not yet"));
+    cx.executor().advance_clock(CHECK_DELAY * 2);
+    cx.run_until_parked();
+    cx.read(|cx| {
+        assert!(matches!(tab.read(cx).validity, Validity::Invalid { .. }));
+        assert!(!tab.read(cx).has_tree);
+    });
+
+    insert("]}", &mut cx);
+    cx.executor().advance_clock(CHECK_DELAY * 2);
+    cx.run_until_parked();
+    cx.read(|cx| {
+        let tab = tab.read(cx);
+        assert_eq!(tab.validity, Validity::Valid { bytes: 10 });
+        assert!(tab.has_tree);
+        let rows: Vec<_> = (0..4)
+            .filter_map(|ix| tab.tree.read(cx).entry(ix).map(|e| e.item().id.clone()))
+            .collect();
+        assert_eq!(rows, ["", "/a", "/a/0"], "every branch starts expanded");
+    });
+    let status = cx.read(|cx| formatter.read(cx).status_detail(cx).unwrap());
+    assert_eq!(status.as_ref(), "JSON 1 · ✓ Valid JSON · 10 B");
+}
+
+#[gpui_kit::test]
+fn minify_and_sort_keys_rewrite_and_a_fix_clears_the_format_error(cx: &mut TestAppContext) {
+    let (_, formatter, mut cx) = mount(cx);
+    let tab = tabs(&formatter, &mut cx)[0].clone();
+    let run = |rewrite: Rewrite, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| tab.update(cx, |tab, cx| tab.rewrite(rewrite, window, cx)));
+    };
+
+    type_into(&tab, "{\"b\": {\"d\": 1, \"c\": 2}, \"a\": true}", &mut cx);
+    run(Rewrite::Minify, &mut cx);
+    assert_eq!(text(&tab, &mut cx), r#"{"b":{"d":1,"c":2},"a":true}"#);
+    run(Rewrite::SortKeys, &mut cx);
+    assert_eq!(
+        text(&tab, &mut cx),
+        "{\n  \"a\": true,\n  \"b\": {\n    \"c\": 2,\n    \"d\": 1\n  }\n}"
+    );
+
+    type_into(&tab, "[1,", &mut cx);
+    run(Rewrite::Minify, &mut cx);
+    assert_eq!(text(&tab, &mut cx), "[1,", "invalid text is left alone");
+    cx.read(|cx| assert!(tab.read(cx).error.is_some()));
+    type_into(&tab, "[1]", &mut cx);
+    cx.update(|_, cx| tab.update(cx, |tab, cx| tab.refresh(cx)));
+    cx.read(|cx| {
+        assert!(
+            tab.read(cx).error.is_none(),
+            "a fixed document drops the banner"
+        )
+    });
+}
+
+#[gpui_kit::test]
+fn the_view_switch_is_saved_with_the_tab(cx: &mut TestAppContext) {
+    let (_, formatter, mut cx) = mount(cx);
+    let tab = tabs(&formatter, &mut cx)[0].clone();
+    type_into(&tab, "[1]", &mut cx);
+    cx.update(|_, cx| tab.update(cx, |tab, _| tab.raw_only = true));
+    settle(&mut cx);
+    let state = cx.read(|cx| tab.read(cx).dump(cx));
+    let data = crate::tab::data_from(&state.info);
+    assert!(data.raw_only);
+    cx.update(|window, cx| {
+        let restored = cx.new(|cx| JsonTab::restore(data, window, cx));
+        assert!(restored.read(cx).raw_only);
+        assert!(!restored.read(cx).has_tree, "a hidden tree is not built");
+        assert_eq!(restored.read(cx).validity, Validity::Valid { bytes: 3 });
+    });
 }

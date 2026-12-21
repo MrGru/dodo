@@ -42,6 +42,9 @@ pub(crate) struct TabData {
     /// The text was over a size limit and was left out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub too_large: bool,
+    /// The view switch is on Raw Only rather than Split Tree.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub raw_only: bool,
 }
 
 #[derive(Serialize, Deserialize)]

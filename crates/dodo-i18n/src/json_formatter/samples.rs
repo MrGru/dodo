@@ -18,5 +18,13 @@ samples! {
     plain Cancel;
     plain TooLargeToKeep;
     with IndentSpaces(NUMBER) [NUMBER_TEXT];
+    plain Minify;
+    plain SortKeys;
+    plain Copy;
+    plain SplitTree;
+    plain RawOnly;
+    with ValidBadge { size: DETAIL.into() } [DETAIL];
+    with InvalidBadge { line: NUMBER, column: 77 } [NUMBER_TEXT, "77"];
+    plain TreePlaceholder;
     with InvalidJson { line: NUMBER, column: 77, detail: DETAIL.into() } [NUMBER_TEXT, "77", DETAIL];
 }

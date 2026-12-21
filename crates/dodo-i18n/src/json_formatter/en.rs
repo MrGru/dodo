@@ -16,6 +16,16 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::Cancel => "Cancel".into(),
         Text::TooLargeToKeep => "This document was too large to keep when Dodo was closed.".into(),
         Text::IndentSpaces(count) => format!("{count} spaces").into(),
+        Text::Minify => "Minify".into(),
+        Text::SortKeys => "Sort Keys".into(),
+        Text::Copy => "Copy".into(),
+        Text::SplitTree => "Split Tree".into(),
+        Text::RawOnly => "Raw Only".into(),
+        Text::ValidBadge { size } => format!("✓ Valid JSON · {size}").into(),
+        Text::InvalidBadge { line, column } => {
+            format!("✕ Invalid · line {line}, col {column}").into()
+        }
+        Text::TreePlaceholder => "The tree appears once the JSON is valid.".into(),
         Text::InvalidJson {
             line,
             column,

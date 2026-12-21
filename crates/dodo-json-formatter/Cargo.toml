@@ -10,7 +10,9 @@ description = "dodo's JSON formatter tool."
 dodo-i18n = { path = "../dodo-i18n", features = ["gpui"] }
 gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+# `preserve_order`: Format and Minify keep the keys where the user put them,
+# which is what gives Sort Keys something to do.
+serde_json = { version = "1.0", features = ["preserve_order"] }
 
 [dev-dependencies]
 # `test-support` is for the workspace tests' `TestAppContext`; `tree-sitter` is

@@ -29,6 +29,27 @@ pub enum Text {
     TooLargeToKeep,
     /// "{count} spaces" — the indent-width dropdown options.
     IndentSpaces(usize),
+    /// Toolbar: compacts the document onto one line.
+    Minify,
+    /// Toolbar: formats with every object's keys sorted.
+    SortKeys,
+    /// Toolbar: copies the editor's text to the clipboard.
+    Copy,
+    /// The view switch: the editor beside a tree of the document.
+    SplitTree,
+    /// The view switch: the editor alone.
+    RawOnly,
+    /// "✓ Valid JSON · {size}" — the live badge. `size` is already "482 B".
+    ValidBadge {
+        size: String,
+    },
+    /// "✕ Invalid · line {line}, col {column}" — the live badge.
+    InvalidBadge {
+        line: usize,
+        column: usize,
+    },
+    /// The tree pane before the document has ever parsed.
+    TreePlaceholder,
     /// serde_json's message is third-party English and is kept verbatim.
     InvalidJson {
         line: usize,

@@ -56,7 +56,7 @@ Scan and safely clean system, application, and developer junk while keeping dele
 
 ### JSON Formatter
 
-Format, validate, and inspect JSON with syntax highlighting and inline parser errors.
+Format, minify, sort keys, and validate JSON as you type, with syntax highlighting, inline parser errors, and a collapsible tree beside the editor.
 
 ![JSON Formatter](docs/screenshots/json-formatter.png)
 
