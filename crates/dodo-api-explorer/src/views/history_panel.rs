@@ -91,7 +91,7 @@ impl ApiExplorer {
 
         // Status badge, or a small "failed" tag when nothing came back.
         let status = match (entry.status, entry.status_class()) {
-            (Some(code), Some(class)) => status_tag(code, class, cx).into_any_element(),
+            (Some(code), Some(class)) => status_tag(code, "", class, cx).into_any_element(),
             _ => Tag::custom(
                 cx.theme().danger.opacity(0.15),
                 cx.theme().danger,

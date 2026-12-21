@@ -52,10 +52,10 @@
 //! and the hover label and the binding are the one function
 //! [`section_shortcut`] apart, so they cannot drift.
 //!
-//! **The status bar** is shell-level for now: the active tool and its block,
-//! and the build's version. A tool's own live figures (container counts, a
-//! validity badge) need each tool crate to publish them and arrive with that
-//! tool's screen.
+//! **The status bar** shows the active tool and its block, and the build's
+//! version. A tool that publishes its own live figures replaces the block with
+//! them (`tool_status`); the API Explorer does — its environment and last
+//! response. The others arrive with their own screens.
 
 mod spotlight;
 mod tabs;
@@ -1130,7 +1130,17 @@ impl Layout {
         self.active.map(|view| t(view.title(), cx))
     }
 
-    /// The 26px status bar. See the module doc: shell-level, for now.
+    /// A tool's own live figures for the status bar, for a tool that
+    /// publishes them. Read in render: an entity the shell draws notifying
+    /// re-renders the shell too, so the bar follows the tool.
+    fn tool_status(&self, view: View, cx: &App) -> Option<SharedString> {
+        match view {
+            View::ApiExplorer => self.panes.api_explorer.read(cx).status_detail(cx),
+            _ => None,
+        }
+    }
+
+    /// The 26px status bar. See the module doc.
     fn status_bar(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         h_flex()
@@ -1155,7 +1165,7 @@ impl Layout {
                     .child(div().size(px(6.)).rounded_full().bg(theme.success))
                     .child(match (&self.settings, self.active) {
                         (Some(_), _) => t(shell::Text::Settings, cx),
-                        (None, Some(view)) => status_text(view, cx),
+                        (None, Some(view)) => status_text(view, self.tool_status(view, cx), cx),
                         (None, None) => t(shell::Text::ToolsDetached, cx),
                     }),
             )
@@ -1252,10 +1262,13 @@ fn key_chip(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-/// `Tool · Block` — two independently translated names and a separator that
-/// carries no language, so nothing is concatenated *into* a sentence.
-fn status_text(view: View, cx: &App) -> SharedString {
-    format!("{} · {}", t(view.title(), cx), t(view.group().title(), cx)).into()
+/// `Tool · Block`, or `Tool · <the tool's own detail>` for a tool that
+/// publishes one — independently translated names (or user and wire text) and
+/// a separator that carries no language, so nothing is concatenated *into* a
+/// sentence.
+fn status_text(view: View, detail: Option<SharedString>, cx: &App) -> SharedString {
+    let detail = detail.unwrap_or_else(|| t(view.group().title(), cx));
+    format!("{} · {}", t(view.title(), cx), detail).into()
 }
 
 /// The hairline between rail blocks.

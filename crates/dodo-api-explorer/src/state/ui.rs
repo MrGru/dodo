@@ -28,6 +28,35 @@ pub const RESPONSE_HEIGHT: Pixels = px(200.);
 /// is dragged up over it.
 pub const REQUEST_MIN_HEIGHT: Pixels = px(160.);
 
+/// Narrowest a request or response column may be dragged to while the two sit
+/// side by side.
+pub const COLUMN_MIN_WIDTH: Pixels = px(280.);
+
+/// How much width the split needs before request and response sit side by side
+/// rather than stacked: two columns of a usable width each.
+const SIDE_BY_SIDE_MIN_WIDTH: f32 = 680.;
+
+/// What the window spends on everything left of the split: dodo's expanded rail
+/// and pane chrome (188 + 32 in `src/layout.rs`) plus this tool's own 44px
+/// panel rail. An estimate on the generous side, so a borderline window stacks
+/// rather than squeezing two columns.
+const CHROME_WIDTH: f32 = 188. + 32. + 44.;
+
+/// Whether request and response sit side by side (the redesign's layout) or
+/// stacked (the layout a narrow window still has room for).
+///
+/// Decided from the window, not from the split's measured bounds: a measured
+/// width is last frame's, and reading it here would leave the layout one
+/// resize behind with no event to catch it up.
+pub fn side_by_side(viewport_width: Pixels, panel_shown: bool) -> bool {
+    let panel = if panel_shown {
+        f32::from(COLLECTIONS_WIDTH)
+    } else {
+        0.
+    };
+    f32::from(viewport_width) - CHROME_WIDTH - panel >= SIDE_BY_SIDE_MIN_WIDTH
+}
+
 /// Which view the left panel is showing. Selected from the far-left rail; the
 /// panel body swaps between the Collections tree and the request History.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -38,12 +67,15 @@ pub enum LeftPanel {
 }
 
 pub struct UiState {
-    /// left panel | (request over response). Held as an entity so the library's
+    /// left panel | (request and response). Held as an entity so the library's
     /// drag handling writes back into it, which is what makes a dragged size
     /// persist for the session.
     pub outer_split: Entity<ResizableState>,
-    /// Request editor over response viewer.
+    /// Request editor over response viewer, in a narrow window.
     pub inner_split: Entity<ResizableState>,
+    /// Request editor beside response viewer. Its own state rather than
+    /// `inner_split`'s, so a dragged height is never read back as a width.
+    pub columns_split: Entity<ResizableState>,
     /// Which view the left panel shows.
     pub left_panel: LeftPanel,
     /// Whether the left panel is collapsed to just its rail.
@@ -57,6 +89,7 @@ impl UiState {
         Self {
             outer_split: cx.new(|_| ResizableState::default()),
             inner_split: cx.new(|_| ResizableState::default()),
+            columns_split: cx.new(|_| ResizableState::default()),
             left_panel: LeftPanel::default(),
             panel_collapsed: false,
             active_tab: 0,
@@ -79,6 +112,27 @@ impl UiState {
 
 #[cfg(test)]
 mod tests {
+    use super::side_by_side;
+    use gpui_kit::px;
+
+    #[test]
+    fn a_wide_window_puts_request_and_response_side_by_side() {
+        assert!(side_by_side(px(1280.), true));
+        assert!(side_by_side(px(1000.), false));
+    }
+
+    #[test]
+    fn a_narrow_window_stacks_them() {
+        assert!(!side_by_side(px(900.), true));
+        assert!(!side_by_side(px(720.), false));
+    }
+
+    #[test]
+    fn collapsing_the_panel_can_buy_the_second_column() {
+        assert!(!side_by_side(px(1000.), true));
+        assert!(side_by_side(px(1000.), false));
+    }
+
     /// `UiState` itself needs a `Context` to build, so the index arithmetic is
     /// tested through the same logic in a free function rather than not at all.
     fn clamp(active: usize, tab_count: usize) -> usize {

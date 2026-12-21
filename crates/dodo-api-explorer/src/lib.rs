@@ -102,6 +102,14 @@ use crate::views::explorer::KEY_CONTEXT;
 
 actions!(dodo, [SendRequest]);
 
+/// The send chord the Send button names: the platform's own one of the two
+/// bound below. A value chosen by `cfg!` so both answers compile everywhere.
+pub(crate) const SEND_SHORTCUT: &str = if cfg!(target_os = "macos") {
+    "cmd-enter"
+} else {
+    "ctrl-enter"
+};
+
 /// The active "Run scripts" setting.
 ///
 /// A global rather than page state because the Settings dialog edits it, and a

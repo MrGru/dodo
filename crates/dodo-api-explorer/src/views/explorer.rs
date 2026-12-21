@@ -1,5 +1,6 @@
-//! The API Explorer page: collections on the left, request over response on
-//! the right.
+//! The API Explorer page: collections on the left; on the right one request
+//! row over request and response, side by side when the window allows and
+//! stacked when it does not.
 //!
 //! This view owns the open tabs and the transport, and is the only place that
 //! starts a request. The panes themselves are rendered by the sibling modules,
@@ -8,6 +9,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -15,12 +17,14 @@ use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, h_flex, v_flex};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathPromptOptions, Render, Styled as _, Window, div, px,
+    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString, Styled as _, Window,
+    div, px,
 };
 
 use crate::app_icon::AppIcon;
 use crate::i18n::{Language, LanguageExt, Str, api_collections, api_explorer, api_variables, t};
 use crate::models::collection::{CollectionTree, NodeId};
+use crate::models::exchange::format_duration;
 use crate::models::script::{SkipReason, VariableWrite, is_runnable};
 use crate::models::script_consent::{ConsentDecision, ConsentKey, ConsentLedger};
 use crate::models::snapshot::RequestSnapshot;
@@ -39,7 +43,8 @@ use crate::state::history::{History, HistoryRecord};
 use crate::state::request::{ScriptSlot, is_bulk_change};
 use crate::state::tab::{RequestTabState, ScriptWrites};
 use crate::state::ui::{
-    COLLECTIONS_WIDTH, LeftPanel, REQUEST_MIN_HEIGHT, RESPONSE_HEIGHT, UiState,
+    COLLECTIONS_WIDTH, COLUMN_MIN_WIDTH, LeftPanel, REQUEST_MIN_HEIGHT, RESPONSE_HEIGHT, UiState,
+    side_by_side,
 };
 use crate::views::{generate_code, script_consent};
 use crate::{ScriptPolicy, SendRequest};
@@ -548,6 +553,24 @@ impl ApiExplorer {
     /// The tab currently in front, if there is one.
     pub(super) fn active_tab(&self) -> Option<&Entity<RequestTabState>> {
         self.tabs.get(self.ui.active_tab)
+    }
+
+    /// What the shell's status bar says about this tool after its name: the
+    /// active environment and the front tab's last response, as the redesign
+    /// shows them. `None` when there is neither, so the bar keeps its default.
+    ///
+    /// Read during the shell's render, so it copies two short strings and
+    /// nothing else.
+    pub fn status_detail(&self, cx: &App) -> Option<SharedString> {
+        let environment = self
+            .environments
+            .active()
+            .map(|environment| environment.name.as_str());
+        let received = self
+            .active_tab()
+            .and_then(|tab| tab.read(cx).response.exchange())
+            .map(|exchange| (exchange.status, exchange.reason.as_str(), exchange.elapsed));
+        status_detail(environment, received).map(SharedString::from)
     }
 
     pub(super) fn open_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1171,43 +1194,76 @@ impl ApiExplorer {
         }
     }
 
-    /// Request editor over response viewer, with the draggable divider between
-    /// them.
+    /// The request row across the top, then request and response: side by
+    /// side in a window wide enough for two columns, stacked otherwise — the
+    /// redesign's own breakpoint behaviour. Each arrangement has its own
+    /// resizable state, so a dragged height is never replayed as a width.
     fn request_and_response(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
+        let side_by_side = side_by_side(window.viewport_size().width, !self.ui.panel_collapsed);
+        let bar = self.active_tab().cloned().map(|tab| {
+            (
+                self.request_bar(&tab, window, cx),
+                self.resolved_preview_row(&tab, cx),
+            )
+        });
+
+        let split = if side_by_side {
+            h_resizable("api-explorer-columns")
+                .with_state(&self.ui.columns_split)
+                // No sizes given, so the two columns open as equal halves, as
+                // the redesign draws them.
+                .child(
+                    resizable_panel()
+                        .size_range(COLUMN_MIN_WIDTH..px(4000.))
+                        .child(self.render_request_editor(cx)),
+                )
+                .child(
+                    resizable_panel()
+                        .size_range(COLUMN_MIN_WIDTH..px(4000.))
+                        .child(self.render_response_viewer(true, cx)),
+                )
+                .into_any_element()
+        } else {
+            v_resizable("api-explorer-rows")
+                .with_state(&self.ui.inner_split)
+                // The request pane has no fixed size, so it grows to fill
+                // whatever the response pane leaves — the request is the pane
+                // being edited before a response exists, and each of its tabs
+                // fills the height rather than a fixed stub.
+                .child(
+                    resizable_panel()
+                        .size_range(REQUEST_MIN_HEIGHT..px(1200.))
+                        .child(self.render_request_editor(cx)),
+                )
+                // The response pane is the sized one: it opens at a sensible
+                // default and holds it, so a response arriving does not
+                // reshuffle the split, and the divider is still draggable.
+                .child(
+                    resizable_panel()
+                        .size(RESPONSE_HEIGHT)
+                        .size_range(px(120.)..px(1200.))
+                        .child(self.render_response_viewer(false, cx)),
+                )
+                .into_any_element()
+        };
+
+        let (bar, preview) = bar.unzip();
+
         v_flex()
             .size_full()
             .min_w_0()
             .child(self.render_tab_strip(cx))
+            .children(bar)
+            .children(preview.flatten())
             .child(
-                // The request-tab strip above stays outside this clipped,
-                // resizable region, so it remains visible while a pane scrolls
-                // or the response divider is dragged upward.
-                div().flex_1().min_h_0().child(
-                    v_resizable("api-explorer-rows")
-                        .with_state(&self.ui.inner_split)
-                        // The request pane has no fixed size, so it grows to fill
-                        // whatever the response pane leaves — the request is the
-                        // pane being edited before a response exists, and each of
-                        // its tabs fills the height rather than a fixed stub.
-                        .child(
-                            resizable_panel()
-                                .size_range(REQUEST_MIN_HEIGHT..px(1200.))
-                                .child(self.render_request_editor(window, cx)),
-                        )
-                        // The response pane is the sized one: it opens at a sensible
-                        // default and holds it, so a response arriving does not
-                        // reshuffle the split, and the divider is still draggable.
-                        .child(
-                            resizable_panel()
-                                .size(RESPONSE_HEIGHT)
-                                .size_range(px(120.)..px(1200.))
-                                .child(self.render_response_viewer(cx)),
-                        ),
-                ),
+                // The tab strip and request row above stay outside this
+                // clipped, resizable region, so they remain visible while a
+                // pane scrolls or a divider is dragged.
+                div().flex_1().min_h_0().min_w_0().child(split),
             )
             .into_any_element()
     }
@@ -1267,6 +1323,25 @@ impl Render for ApiExplorer {
     }
 }
 
+/// `Production · 200 OK (42 ms)`: the environment, then the last response.
+/// Either half may be missing. Both are user or wire text, so the only
+/// characters this adds carry no language.
+fn status_detail(
+    environment: Option<&str>,
+    received: Option<(u16, &str, Duration)>,
+) -> Option<String> {
+    let response = received.map(|(status, reason, elapsed)| {
+        let line = format!("{status} {reason}");
+        format!("{} ({})", line.trim_end(), format_duration(elapsed))
+    });
+    let parts: Vec<String> = environment
+        .map(str::to_owned)
+        .into_iter()
+        .chain(response)
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
 /// Whether this tab holds nothing worth protecting, so an arriving request may
 /// take it over instead of opening a new one.
 ///
@@ -1296,7 +1371,25 @@ fn find_name(node: &crate::models::collection::Node, id: NodeId) -> Option<Strin
 
 #[cfg(test)]
 mod tests {
-    use super::tab_index_for_node;
+    use std::time::Duration;
+
+    use super::{status_detail, tab_index_for_node};
+
+    #[test]
+    fn the_status_detail_names_the_environment_then_the_response() {
+        let ok = Some((200, "OK", Duration::from_millis(42)));
+        assert_eq!(
+            status_detail(Some("Production"), ok).as_deref(),
+            Some("Production · 200 OK (42 ms)")
+        );
+        assert_eq!(status_detail(None, ok).as_deref(), Some("200 OK (42 ms)"));
+        assert_eq!(
+            status_detail(None, Some((204, "", Duration::from_millis(7)))).as_deref(),
+            Some("204 (7 ms)")
+        );
+        assert_eq!(status_detail(Some("Local"), None).as_deref(), Some("Local"));
+        assert_eq!(status_detail(None, None), None);
+    }
 
     #[test]
     fn finds_the_existing_tab_for_a_collection_request() {

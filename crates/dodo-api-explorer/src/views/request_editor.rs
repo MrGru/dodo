@@ -1,15 +1,21 @@
 //! The request bar and the Params / Headers / Body / Auth / Scripts tabs.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::Input;
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, StyledExt as _,
     h_flex, v_flex,
 };
-use gpui_kit::{Context, Entity, IntoElement, ParentElement as _, Styled as _, Window, div, px};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    Context, Entity, Focusable as _, IntoElement, Keystroke, ParentElement as _, Styled as _,
+    Window, black, div, px,
+};
 
+use crate::SEND_SHORTCUT;
 use crate::app_icon::AppIcon;
 use crate::components::key_value_table::key_value_table;
 use crate::i18n::{api_explorer, t};
@@ -18,12 +24,14 @@ use crate::state::request::{RequestTab, RowTable};
 use crate::state::tab::RequestTabState;
 use crate::views::explorer::ApiExplorer;
 
+/// Height of the request row's bezel and Send button, the redesign's 34px.
+const BAR_HEIGHT: f32 = 34.;
+
 impl ApiExplorer {
-    pub(super) fn render_request_editor(
-        &self,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::AnyElement {
+    /// The request column: its tab strip over the tab in front. The request
+    /// bar is not part of it — it spans both columns above the split, see
+    /// [`ApiExplorer::request_bar`].
+    pub(super) fn render_request_editor(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let Some(tab) = self.active_tab().cloned() else {
             return div().size_full().into_any_element();
         };
@@ -33,14 +41,10 @@ impl ApiExplorer {
             // `min_w_0` is what stops a wide tab pane from *widening the
             // column*: a flex item defaults to `min-width: auto`, so without it
             // the pane's content size wins over the split's allocation and
-            // pushes Send off the right of the window. The Scripts tab is where
-            // that shows up first, because its notice is the widest text in the
-            // editor.
+            // pushes the response column off the right of the window. The
+            // Scripts tab is where that shows up first, because its notice is
+            // the widest text in the editor.
             .min_w_0()
-            .child(self.request_bar(&tab, cx))
-            // The environment picker and the resolved-URL preview, on their own
-            // slim row rather than crowding the URL — see `environment_picker`.
-            .child(self.environment_row(&tab, cx))
             .child(self.request_tab_bar(&tab, cx))
             .child(
                 div()
@@ -53,30 +57,72 @@ impl ApiExplorer {
             .into_any_element()
     }
 
-    /// Method · URL · code generation · save · Send.
-    fn request_bar(
+    /// The one request row: [method | URL] · environment · code generation ·
+    /// save · Send.
+    ///
+    /// Method and URL share one bezel, the way the redesign draws them, so the
+    /// URL field gives up its own border and the bezel shows the focus ring in
+    /// its place.
+    pub(super) fn request_bar(
         &self,
         tab: &Entity<RequestTabState>,
+        window: &Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> gpui_kit::AnyElement {
         let state = tab.read(cx);
         let in_flight = state.response.is_in_flight();
         let url = state.request.url.clone();
+        let url_focused = url.read(cx).focus_handle(cx).is_focused(window);
+        let shortcut = Keystroke::parse(SEND_SHORTCUT).ok();
 
         h_flex()
             .w_full()
+            .min_w_0()
             .items_center()
             .gap_2()
-            .p_2()
-            .child(div().flex_shrink_0().child(self.method_picker(tab, cx)))
-            // The URL is the only element that grows; `min_w_0` lets it give
-            // way rather than pushing the buttons off the row.
+            .px_3()
+            .py_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
             .child(
-                div().flex_1().min_w_0().child(
-                    Input::new(&url)
-                        .font_family(cx.theme().mono_font_family.clone())
-                        .w_full(),
-                ),
+                // The bezel is the only element that grows. Its floor keeps a
+                // usable stretch of URL at a narrow window; past it the
+                // environment picker truncates instead.
+                h_flex()
+                    .flex_1()
+                    .min_w(px(160.))
+                    .h(px(BAR_HEIGHT))
+                    .items_center()
+                    .overflow_hidden()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(if url_focused {
+                        cx.theme().ring
+                    } else {
+                        cx.theme().input
+                    })
+                    .bg(cx.theme().background)
+                    .child(
+                        div()
+                            .h_full()
+                            .flex_shrink_0()
+                            .border_r_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().secondary)
+                            .child(self.method_picker(tab, cx)),
+                    )
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&url)
+                                .appearance(false)
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .w_full(),
+                        ),
+                    ),
+            )
+            .child(
+                // Shrinks (flex's default) once the bezel is at its floor.
+                div().min_w_0().child(self.environment_picker(cx)),
             )
             .child(
                 Button::new("generate-code")
@@ -93,14 +139,30 @@ impl ApiExplorer {
                 Button::new("send-request")
                     .flex_shrink_0()
                     .primary()
+                    .h(px(BAR_HEIGHT))
                     .icon(AppIcon::Send)
                     .label(t(api_explorer::Text::Send, cx))
+                    // The chord rides on the button itself, the way the
+                    // redesign shows it, rather than only in a tooltip: bare
+                    // `Kbd` text (so it takes the button's own foreground) on
+                    // a translucent chip that reads on any accent.
+                    .when_some(shortcut.filter(|_| !in_flight), |this, stroke| {
+                        this.child(
+                            div()
+                                .px_1()
+                                .rounded(px(4.))
+                                .bg(black().opacity(0.18))
+                                .text_xs()
+                                .child(Kbd::new(stroke).appearance(false)),
+                        )
+                    })
                     .loading(in_flight)
                     .disabled(in_flight)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.send_active(window, cx);
                     })),
             )
+            .into_any_element()
     }
 
     /// The colour-coded method dropdown.
@@ -164,22 +226,27 @@ impl ApiExplorer {
                 cx.notify();
             }))
             .trigger(
-                // Sized to sit level with the URL field rather than under it:
-                // `small` height and padding, `text_sm` bold token, a small
-                // chevron.
-                Button::new("method-trigger").outline().small().child(
-                    h_flex()
-                        .items_center()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_bold()
-                                .text_color(method.color(cx))
-                                .child(method.as_str()),
-                        )
-                        .child(Icon::new(AppIcon::ChevronDown).size(px(12.))),
-                ),
+                // The bezel's left segment: ghost so the segment's own fill
+                // shows, full height so the whole segment is the hit area,
+                // `text_sm` bold token, a small chevron.
+                Button::new("method-trigger")
+                    .ghost()
+                    .small()
+                    .h_full()
+                    .rounded(ButtonRounded::None)
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_bold()
+                                    .text_color(method.color(cx))
+                                    .child(method.as_str()),
+                            )
+                            .child(Icon::new(AppIcon::ChevronDown).size(px(12.))),
+                    ),
             )
             .p_1()
             .w(px(132.))

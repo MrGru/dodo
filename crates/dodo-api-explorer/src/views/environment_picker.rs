@@ -1,14 +1,17 @@
 //! The environment picker and the resolved-URL preview beside it.
 //!
-//! # Why this is its own row and not part of the URL row
+//! # The picker is in the request row; the preview is beneath it
 //!
-//! The request bar already carries the method picker, the URL, code generation,
-//! save and Send. At a ~520px window the URL field is the only thing that can
-//! give way, and it is already the narrowest it can usefully be; a sixth
-//! control there would squeeze it to a few characters. So the picker sits on a
-//! slim row of its own directly beneath, still inside the request bar block —
-//! and that row is also where the preview belongs, since the preview is about
-//! the URL directly above it.
+//! The redesign puts method, URL, environment and Send on one row, so the
+//! picker sits there, between the URL bezel and the buttons. It used to have a
+//! row of its own because a sixth control would squeeze the URL at a narrow
+//! window; that is now handled by the bezel's minimum width and the picker
+//! truncating its label first (see `request_bar`), so the URL keeps a usable
+//! stretch and the picker gives way to its globe icon.
+//!
+//! The preview keeps a slim row of its own directly beneath, drawn only when
+//! the URL holds a reference — it is about the URL directly above it, and it
+//! is far too long to share a row with it.
 //!
 //! # The preview is the variable-aware affordance
 //!
@@ -44,25 +47,29 @@ use crate::views::environments_editor;
 use crate::views::explorer::ApiExplorer;
 
 /// How wide the picker trigger may grow before its label truncates. Fixed so
-/// that a long environment name cannot push the preview off the row.
+/// that a long environment name cannot take the URL's width.
 const PICKER_MAX_W: gpui_kit::Pixels = px(180.);
 
 impl ApiExplorer {
-    /// The row under the URL: the environment picker, then the preview.
-    pub(super) fn environment_row(
+    /// The row under the request row: the resolved-URL preview, or nothing.
+    pub(super) fn resolved_preview_row(
         &self,
         tab: &Entity<RequestTabState>,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        h_flex()
-            .w_full()
-            .min_w_0()
-            .items_center()
-            .gap_2()
-            .px_2()
-            .pb_2()
-            .child(div().flex_shrink_0().child(self.environment_picker(cx)))
-            .children(self.resolved_preview(tab, cx))
+    ) -> Option<gpui_kit::AnyElement> {
+        let preview = self.resolved_preview(tab, cx)?;
+        Some(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .items_center()
+                .px_3()
+                .py_1()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(preview)
+                .into_any_element(),
+        )
     }
 
     /// The picker itself: every environment, the "no environment" state, and
@@ -71,7 +78,7 @@ impl ApiExplorer {
     /// A `Popover` rather than a `Select` for the same reason the method picker
     /// is one: the list ends with an action ("Manage environments…") that is
     /// not a choice, and `Select` has nowhere to put it.
-    fn environment_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn environment_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let environments = self.environments.environments().to_vec();
         let active = self.environments.active_id();
         let label = self
@@ -131,9 +138,11 @@ impl ApiExplorer {
                 cx.notify();
             }))
             .trigger(
+                // Sized to the request row: the bezel beside it is 34px.
                 Button::new("environment-trigger")
                     .outline()
-                    .xsmall()
+                    .h(px(34.))
+                    .min_w_0()
                     .max_w(PICKER_MAX_W)
                     .tooltip(t(api_variables::Text::SelectEnvironment, cx))
                     .child(
@@ -147,7 +156,7 @@ impl ApiExplorer {
                                     .flex_shrink_0()
                                     .text_color(cx.theme().muted_foreground),
                             )
-                            .child(div().min_w_0().truncate().text_xs().child(label))
+                            .child(div().min_w_0().truncate().text_sm().child(label))
                             .child(
                                 Icon::new(AppIcon::ChevronDown)
                                     .size(px(10.))
