@@ -88,4 +88,21 @@ pub enum Text {
     StartWithOsDescription,
     StartWithOsChecking,
     StartWithOsStatusUnknown,
+
+    // The window chrome: the title bar's omnibar, language pill and theme
+    // toggle, and the rail's block names. The input-language pills are terms —
+    // the same text in every language.
+    GroupInfraData,
+    GroupVisual,
+    GroupUtilities,
+    OmnibarPlaceholder,
+    ExpandSidebar,
+    CollapseSidebar,
+    SwitchToLightTheme,
+    SwitchToDarkTheme,
+    SwitchInputLanguage,
+    ImeEnglish,
+    ImeVietnameseTelex,
+    ImeVietnameseVni,
+    ImeJapanese,
 }

@@ -17,12 +17,21 @@ const DEFAULT_FONT_SIZE: f32 = 16.;
 const RADII: [f32; 4] = [8., 6., 4., 0.];
 const DEFAULT_RADIUS: f32 = 6.;
 
+/// The two themes of the redesigned chrome, by the `name` in `dodo.json`.
+const OBSIDIAN_DARK: &str = "Obsidian Dark";
+const PORCELAIN_LIGHT: &str = "Porcelain Light";
+
 /// Themes offered in the dialog, by the `name` inside `assets/themes/*.json`.
 /// "Default Light"/"Default Dark" are built into the library's registry; the
 /// rest come from the vendored files loaded in [`super::init`].
-const THEMES: [&str; 16] = [
+///
+/// "Obsidian Dark" and "Porcelain Light" are dodo's own (`assets/themes/dodo.json`)
+/// and are the pair the title bar's toggle switches between.
+const THEMES: [&str; 18] = [
     "Default Light",
     "Default Dark",
+    OBSIDIAN_DARK,
+    PORCELAIN_LIGHT,
     "Ayu Light",
     "Catppuccin Latte",
     "Everforest Light",
@@ -92,6 +101,24 @@ pub(super) fn theme_field() -> SettingField<SharedString> {
         },
     )
     .default_value(THEMES[0])
+}
+
+/// The title bar's theme toggle: from any dark theme to Porcelain Light, from
+/// any light one to Obsidian Dark, **persisted** like a pick from the dialog.
+///
+/// Keyed on the *mode* of the theme in force rather than on its name, so a user
+/// on Gruvbox gets the light half of the pair rather than a no-op, and a user
+/// following the system appearance (no stored theme) is moved off it by an
+/// explicit click, which is what a toggle is for.
+pub fn toggle_theme(cx: &mut App) {
+    let next = next_theme(Theme::global(cx).is_dark());
+    set_theme(next, cx);
+    Session::set_theme(next, cx);
+}
+
+/// The theme the toggle moves to, given whether the current one is dark.
+fn next_theme(dark: bool) -> &'static str {
+    if dark { PORCELAIN_LIGHT } else { OBSIDIAN_DARK }
 }
 
 /// Applies the appearance choices `session.json` held, if any.
@@ -175,7 +202,7 @@ fn size_value(size: f32) -> SharedString {
 
 #[cfg(test)]
 mod tests {
-    use super::set_theme;
+    use super::{OBSIDIAN_DARK, PORCELAIN_LIGHT, THEMES, next_theme, set_theme};
     use gpui_kit::{TestAppContext, base, component};
 
     #[gpui_kit::test]
@@ -189,6 +216,30 @@ mod tests {
             let dark_handle = base::Theme::global(cx).resizable.handle;
             assert_eq!(dark_handle, Some(component::Theme::global(cx).border));
             assert_ne!(dark_handle, light_handle);
+        });
+    }
+
+    /// The toggle's two ends are real, selectable themes of the right mode, and
+    /// loading `dodo.json` is what makes them so.
+    #[gpui_kit::test]
+    fn the_toggle_pair_is_registered_and_flips_the_mode(cx: &mut TestAppContext) {
+        use crate::assets::Assets;
+        use gpui_kit::component::{Theme, ThemeRegistry};
+
+        cx.update(|cx| {
+            component::init(cx);
+            let registry = ThemeRegistry::global_mut(cx);
+            for (_, data) in Assets::themes() {
+                let _ = registry.load_themes_from_str(std::str::from_utf8(&data).unwrap());
+            }
+
+            assert!(THEMES.contains(&OBSIDIAN_DARK) && THEMES.contains(&PORCELAIN_LIGHT));
+            set_theme(next_theme(false), cx);
+            assert_eq!(Theme::global(cx).theme_name().as_ref(), OBSIDIAN_DARK);
+            assert!(Theme::global(cx).is_dark());
+            set_theme(next_theme(true), cx);
+            assert_eq!(Theme::global(cx).theme_name().as_ref(), PORCELAIN_LIGHT);
+            assert!(!Theme::global(cx).is_dark());
         });
     }
 }

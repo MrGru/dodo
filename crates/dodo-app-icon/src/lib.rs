@@ -36,6 +36,12 @@ pub enum AppIcon {
     Sliders,
     PanelLeftClose,
     PanelLeftOpen,
+    /// The title bar's theme toggle: the sun is shown on a dark theme (click
+    /// for light), the moon on a light one.
+    Sun,
+    Moon,
+    /// The rail's Quick navigation entry.
+    Zap,
 
     // API Explorer. Every icon is embedded by Dodo; shared Lucide-compatible
     // files are deliberately copied individually rather than pulling an asset bundle.
@@ -199,6 +205,9 @@ impl IconNamed for AppIcon {
             Self::Sliders => "icons/sliders.svg",
             Self::PanelLeftClose => "icons/panel-left-close.svg",
             Self::PanelLeftOpen => "icons/panel-left-open.svg",
+            Self::Sun => "icons/sun.svg",
+            Self::Moon => "icons/moon.svg",
+            Self::Zap => "icons/zap.svg",
             Self::Clock => "icons/clock.svg",
             Self::Import => "icons/import.svg",
             Self::Save => "icons/save.svg",

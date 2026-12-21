@@ -249,6 +249,12 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-v", QuickNavigate, Some(NORMAL_MODE)),
         // vim's own key for the same act.
         KeyBinding::new("p", QuickNavigate, Some(NORMAL_MODE)),
+        // The omnibar's chord. Unlike the three above it is not under
+        // `NORMAL_MODE`: it takes no text, so it is as safe with an input
+        // focused as `Cmd+1` is, and "jump" is wanted most mid-edit. Nothing
+        // else in dodo or the library binds `K` with a modifier.
+        KeyBinding::new("cmd-k", QuickNavigate, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-k", QuickNavigate, Some(KEY_CONTEXT)),
         // Deliberately *not* under `NORMAL_MODE`: this is the way back into it,
         // so it has to fire while an input is focused.
         KeyBinding::new("escape", LeaveInsertMode, Some(KEY_CONTEXT)),

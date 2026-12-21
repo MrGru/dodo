@@ -53,7 +53,7 @@ use crate::assets::Assets;
 use crate::dialog_slot::{self, SingleDialog};
 use crate::i18n::{shell, t};
 use crate::layout::Layout;
-pub use appearance::apply_session;
+pub use appearance::{apply_session, toggle_theme};
 
 /// Width of the dialog card, and of the settings panel's own sidebar inside it.
 ///

@@ -50,6 +50,7 @@ row means and on the two rules that outrank tidiness (a `code:` is a compatibili
        code: "your-tool",
        title: shell::Text::YourToolTitle,
        icon: AppIcon::YourTool,
+       group: Group::Utilities, // the rail block it is drawn in
        pane: your_tool: crate::your_tool::YourTool,
    }
    ```
@@ -68,14 +69,16 @@ row means and on the two rules that outrank tidiness (a `code:` is a compatibili
      in the user's stored sidebar order and on/off list, so changing a shipped code does not merely
      send whoever had it open back to the default — it drops the tool out of their order and puts
      it back at its default position, switched on. `View::shown` (over `Features::active`) resolves
-     anything it does not recognise to the first tool the sidebar *does* list, so a removed or
-     renamed tool degrades to "opens on something" rather than failing to start.
+     anything it does not recognise to `View::DEFAULT`, or to the first tool the sidebar *does*
+     list if that is hidden, so a removed or renamed tool degrades to "opens on something" rather
+     than failing to start.
      `tools::tests::every_declared_tool_has_its_own_stable_code` pins the exact set; if you are
      editing that test to make it pass rather than to add a line, stop.
    - **Where you put the row is the default order** — not the order the sidebar draws, which is the
      user's and lives in `Layout::features`. It decides where the tool appears for someone who has
      never reordered anything and, through `Features::resolve`, which existing tool it turns up
-     *next to* for someone who has.
+     *next to* for someone who has. Keep a `group:`'s rows adjacent, so the default rail reads as
+     blocks (`tools::Group`).
    - **A tool that only exists on some platforms takes `hosts:`, and nothing else.**
      `hosts: any(target_os = "macos", target_os = "windows")` on the Input method's row is the
      worked example. Do **not** put a `#[cfg]` on the row: `hosts:` is answered by

@@ -12,35 +12,60 @@
 //!
 //! # The chrome
 //!
-//! There is one bar across the top — a [`TitleBar`], so the window controls
-//! (macOS traffic lights, or the Windows min/max/close buttons) are the
-//! platform's own and this file only reserves room for them. The bar carries
-//! the sidebar toggle by the sidebar it hides, the Settings and Update buttons,
-//! and the Dodo mark pinned to the edge **opposite** the OS controls. Below it
-//! sit the icon-only sidebar rail and the main pane.
+//! Three bands of chrome — a 40px title bar, the rail, a 26px status bar —
+//! around the canvas the active tool draws on. Each sits one surface level off
+//! the canvas (`title_bar`/`status_bar`, `sidebar`, `background` in the theme)
+//! and is separated from it by a hairline rather than a heavy border; the
+//! colours are the theme's, so `assets/themes/dodo.json` is where the look is
+//! decided and nothing here names a colour.
 //!
-//! **The sidebar is icon-only always, and the toggle hides it entirely.** The
-//! width-driven "labels when wide, icons when narrow" rule this shell used to
-//! carry is gone: the rail is a fixed strip of large icons in the style of a
-//! chat app's left rail, each naming itself — and its `Cmd`/`Ctrl` shortcut — on
-//! hover. Item _N_ in the visible list is reached by `Cmd`/`Ctrl`+_N_, and the
-//! hover label and the binding are the one function [`section_shortcut`] apart,
-//! so they cannot drift.
+//! **The title bar** is a [`TitleBar`], so the window controls (macOS traffic
+//! lights, or the Windows min/max/close buttons) are the platform's own and
+//! this file only reserves room for them. Left to right it carries the rail
+//! toggle and a `Dodo / <tool>` breadcrumb; the omnibar, centred; and the
+//! Update button (only while an update is on offer), the input-language pill
+//! (only where the input method exists) and the theme toggle. The two outer
+//! thirds are equal (`flex_1` on a zero basis) so the omnibar is centred on the
+//! window, not on the space the breadcrumb happens to leave.
+//!
+//! **The omnibar is quick navigation's front door, not a second feature.** It
+//! runs the clipboard through exactly what `Cmd`/`Ctrl`+`V` runs it through
+//! ([`Layout::navigate_from_clipboard`]); the Spotlight overlay it will open is
+//! a later task, and until then a clipboard nothing recognises does nothing.
+//!
+//! **The rail** has two widths, icons and labelled, and the title bar's toggle
+//! switches them; whether it is *drawn* labelled is also a function of the
+//! window ([`rail_is_expanded`]), computed in `render` and never stored, so a
+//! narrow window cannot strand a labelled rail over a crushed pane and a wide
+//! one gives the choice back. Tools sit in blocks ([`crate::tools::Group`]),
+//! with a hairline — and, labelled, the block's name — wherever the group
+//! changes in the user's own order. Quick navigation and Settings are anchored
+//! at the foot. Item _N_ in the visible list is reached by `Cmd`/`Ctrl`+_N_,
+//! and the hover label and the binding are the one function
+//! [`section_shortcut`] apart, so they cannot drift.
+//!
+//! **The status bar** is shell-level for now: the active tool and its block,
+//! and the build's version. A tool's own live figures (container counts, a
+//! validity badge) need each tool crate to publish them and arrive with that
+//! tool's screen.
 
 mod tabs;
 
 use std::collections::HashMap;
 
+use dodo_ime_core::LanguageId;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{
-    ActiveTheme, Selectable as _, Sizable as _, TITLE_BAR_HEIGHT, TitleBar, h_flex, v_flex,
-};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme, Sizable as _, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app_icon::AppIcon;
+use crate::build_info::VERSION_INFO;
 use crate::encoder_decoder::Format;
 use crate::i18n::{shell, t};
+use crate::input_method::InputMethod;
+use crate::input_method::models::settings::Scheme;
 use crate::quick_nav::models::detect::Detector;
 use crate::quick_nav::models::route::Route;
 use crate::quick_nav::{self, LeaveInsertMode, QuickNav, QuickNavigate};
@@ -57,8 +82,9 @@ use crate::updater;
 const SECTION_SHORTCUTS: usize = 9;
 
 /// The keyboard shortcut that switches to the tool at `index` (0-based) in the
-/// visible list, as it is shown on the row's hover label. `None` past the ninth
-/// tool, which has no digit key.
+/// visible list, as the row shows it — on hover, and beside the name on the
+/// labelled rail (`⌘1` / `Ctrl+1`). `None` past the ninth tool, which has no
+/// digit key.
 ///
 /// **The one place the shown modifier is chosen**, and [`init`] binds the same
 /// digits: the label a user reads and the key they press are this function and
@@ -67,11 +93,11 @@ const SECTION_SHORTCUTS: usize = 9;
 fn section_shortcut(index: usize) -> Option<String> {
     (index < SECTION_SHORTCUTS).then(|| {
         let modifier = if cfg!(target_os = "macos") {
-            "Cmd"
+            "⌘"
         } else {
-            "Ctrl"
+            "Ctrl+"
         };
-        format!("{modifier}+{}", index + 1)
+        format!("{modifier}{}", index + 1)
     })
 }
 
@@ -81,6 +107,11 @@ fn section_shortcut(index: usize) -> Option<String> {
 #[derive(Clone, PartialEq, Default, Debug, gpui_kit::Action)]
 #[action(namespace = dodo, no_json)]
 struct ActivateSection(usize);
+
+/// `Cmd`/`Ctrl`+`,`: open Settings, which the rail's foot shows the chord of.
+#[derive(Clone, PartialEq, Default, Debug, gpui_kit::Action)]
+#[action(namespace = dodo, no_json)]
+struct OpenSettings;
 
 /// Registers the section-switch key bindings, and the JSON formatter's paste
 /// for when focus rests on the pane itself.
@@ -104,7 +135,7 @@ pub fn init(cx: &mut App) {
     const CTRL: [&str; SECTION_SHORTCUTS] = [
         "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9",
     ];
-    let mut bindings = Vec::with_capacity(SECTION_SHORTCUTS * 2);
+    let mut bindings = Vec::with_capacity(SECTION_SHORTCUTS * 2 + 4);
     for (index, (cmd, ctrl)) in CMD.into_iter().zip(CTRL).enumerate() {
         bindings.push(KeyBinding::new(
             cmd,
@@ -128,6 +159,13 @@ pub fn init(cx: &mut App) {
             Some(quick_nav::NORMAL_MODE),
         ));
     }
+    for chord in ["cmd-,", "ctrl-,"] {
+        bindings.push(KeyBinding::new(
+            chord,
+            OpenSettings,
+            Some(quick_nav::KEY_CONTEXT),
+        ));
+    }
     cx.bind_keys(bindings);
 }
 
@@ -141,27 +179,51 @@ pub fn init(cx: &mut App) {
 /// which that crowding was first recorded.
 const MAIN_MIN_WIDTH: f32 = 520.;
 const MAIN_MIN_HEIGHT: f32 = 360.;
-/// The icon rail's width, and the size of the tool glyphs on it. Wider than a
-/// plain menu's collapsed rail (which the library draws at 48px around a 16px
-/// icon): the rail is the primary navigation now, so its icons are large enough
-/// to read at a glance in the style of a chat app's left rail.
-const SIDEBAR_RAIL_WIDTH: f32 = 56.;
-const SIDEBAR_ICON_SIZE: f32 = 22.;
+/// The rail's two widths, and the size of the tool glyphs on it. Collapsed it
+/// is a strip of icons, each naming itself on hover; expanded it also carries
+/// the block names, the tool names and their shortcuts.
+const RAIL_COLLAPSED_WIDTH: f32 = 52.;
+const RAIL_EXPANDED_WIDTH: f32 = 188.;
+/// The rail's horizontal padding, which is also how far the active marker
+/// reaches back to sit on the rail's own edge.
+const RAIL_PADDING: f32 = 6.;
+const RAIL_ITEM_HEIGHT: f32 = 34.;
+const SIDEBAR_ICON_SIZE: f32 = 18.;
+/// The chrome's heights. The title bar is the library's `TitleBar` with its
+/// own 34px overridden.
+const TITLEBAR_HEIGHT: f32 = 40.;
+const STATUS_BAR_HEIGHT: f32 = 26.;
+/// The omnibar's preferred width, and the least it shrinks to before the
+/// title bar's outer thirds start to crowd.
+const OMNIBAR_WIDTH: f32 = 420.;
+const OMNIBAR_MIN_WIDTH: f32 = 120.;
 /// The pane's own chrome around the tool: `p_4` left and right, and `p_4` top
-/// and bottom. The title bar's height is added on top of the vertical figure by
-/// [`window_min_size`].
+/// and bottom. The title and status bars' heights are added on top of the
+/// vertical figure by [`window_min_size`].
 const PANE_CHROME_WIDTH: f32 = 32.;
 const PANE_CHROME_HEIGHT: f32 = 32.;
 
-/// The smallest window dodo asks the platform to allow: the title bar, the icon
-/// rail, and the main pane at its minimum. Handed to
+/// Whether the rail is **drawn** labelled, given whether the user wants it so
+/// and how wide the window is.
+///
+/// Derived on every frame and never stored: there is no state to get out of
+/// step, and a window narrowed past the point where the labelled rail would
+/// squeeze the pane below [`MAIN_MIN_WIDTH`] shows icons without forgetting
+/// the choice. (The old edge-triggered auto-collapse existed because it *wrote*
+/// the collapsed state back; this writes nothing.)
+fn rail_is_expanded(wanted: bool, window_width: Pixels) -> bool {
+    wanted && window_width >= px(RAIL_EXPANDED_WIDTH + PANE_CHROME_WIDTH + MAIN_MIN_WIDTH)
+}
+
+/// The smallest window dodo asks the platform to allow: the title and status
+/// bars, the collapsed rail, and the main pane at its minimum. Handed to
 /// `WindowOptions::window_min_size` in `main.rs`, which is what stops a drag
 /// before the layout has to cope at all — the scroll container in
 /// [`Layout::render`] is the fallback for when it does.
 pub fn window_min_size() -> Size<Pixels> {
     size(
-        px(SIDEBAR_RAIL_WIDTH + PANE_CHROME_WIDTH + MAIN_MIN_WIDTH),
-        TITLE_BAR_HEIGHT + px(PANE_CHROME_HEIGHT + MAIN_MIN_HEIGHT),
+        px(RAIL_COLLAPSED_WIDTH + PANE_CHROME_WIDTH + MAIN_MIN_WIDTH),
+        px(TITLEBAR_HEIGHT + STATUS_BAR_HEIGHT + PANE_CHROME_HEIGHT + MAIN_MIN_HEIGHT),
     )
 }
 
@@ -215,10 +277,12 @@ fn main_pane() -> Stateful<Div> {
 }
 
 pub struct Layout {
-    /// Whether the whole sidebar is hidden. It is icon-only when shown; the
-    /// title bar's toggle is the only thing that flips this, and the value is
-    /// persisted in `session.json` (via [`Session::sidebar_collapsed`]).
-    sidebar_hidden: bool,
+    /// Whether the user wants the rail labelled rather than icon-only. The
+    /// title bar's toggle is the only thing that flips this, and it is
+    /// persisted in `session.json` as the *negation* (via
+    /// [`Session::sidebar_collapsed`]: `true` = icons). What is actually drawn
+    /// is [`rail_is_expanded`] of this and the window's width.
+    rail_wanted_expanded: bool,
     // All enabled tools can be in standalone windows at once.
     active: Option<View>,
     main: Option<AnyWindowHandle>,
@@ -273,17 +337,19 @@ impl Layout {
         let features = Features::resolve(Session::tools(cx).as_deref(), &View::codes());
         let active = View::shown(&features, Session::active_tool(cx).as_deref());
 
-        // Restored when saved, shown by default. The persisted flag now means
-        // "hidden entirely" rather than the old "collapsed to icons", because
-        // the rail no longer has an expanded form to collapse from.
-        let sidebar_hidden = Session::sidebar_collapsed(cx).unwrap_or(false);
+        // Restored when saved; icons by default. The persisted flag means
+        // "collapsed to icons" again, as it did before the rail was ever
+        // hideable — a session saved by the intervening builds, where it meant
+        // "hidden entirely", reads as icons (`true`) or labelled (`false`),
+        // which is a harmless reinterpretation of a view preference.
+        let rail_wanted_expanded = !Session::sidebar_collapsed(cx).unwrap_or(true);
 
         // Every tool's view at once, in the table's order. The `Panes` struct
         // is generated from the same rows the sidebar is, so there is no list
         // here to fall out of step with the list up there.
         let panes = Panes::new(window, cx);
         Self {
-            sidebar_hidden,
+            rail_wanted_expanded,
             active: Some(active),
             main: None,
             detached: HashMap::new(),
@@ -424,6 +490,16 @@ impl Layout {
     /// `quick_nav`'s key context is what guarantees this only runs with no input
     /// focused; there is no mode flag to consult and none to get out of step.
     fn quick_navigate(&mut self, _: &QuickNavigate, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.navigate_from_clipboard(window, cx) {
+            cx.propagate();
+        }
+    }
+
+    /// The body of [`Self::quick_navigate`], also what the omnibar and the
+    /// rail's Quick Nav entry run: read the clipboard, detect, jump. Returns
+    /// whether it went anywhere, so the key handler knows whether to let the
+    /// keystroke carry on.
+    fn navigate_from_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let allowed = Self::allowed_detectors(&self.features);
         let route = cx
             .read_from_clipboard()
@@ -431,8 +507,7 @@ impl Layout {
             .and_then(|text| QuickNav::detect(&text, &allowed, cx));
 
         let Some(route) = route else {
-            cx.propagate();
-            return;
+            return false;
         };
         let view = View::for_detector(route.detector());
         if let Some(handle) = self.detached.get(&view) {
@@ -445,6 +520,14 @@ impl Layout {
             self.activate(view, cx);
             self.apply_route(route, window, cx);
         }
+        true
+    }
+
+    /// `Cmd`/`Ctrl`+`,`.
+    fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
+        // The weak handle is taken, not read: `settings::open` must not read
+        // this entity while it is leased to this very handler.
+        settings::open(cx.entity().downgrade(), window, cx);
     }
 
     /// `Cmd+V` / `Ctrl+V` in normal mode while the JSON formatter is the open
@@ -562,52 +645,128 @@ impl Layout {
         cx.notify();
     }
 
-    /// The custom title bar: the window controls (the platform's own), the
-    /// sidebar toggle by the sidebar it hides, the Settings and Update buttons,
-    /// and the Dodo mark on the edge opposite the OS controls.
-    ///
-    /// The [`TitleBar`] lays its two children out with `justify_between`, so the
-    /// left cluster sits by the controls' side and the right cluster reaches the
-    /// far edge. On macOS the controls are top-left, so the Dodo mark goes on
-    /// the right; on Windows and Linux they are top-right, so it goes on the
-    /// left — the Settings and Update buttons stay together beside the controls
-    /// in both.
+    /// The title bar. See the module doc for the three-part shape.
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        // macOS is the one platform whose window controls are on the left.
-        let controls_on_left = cfg!(target_os = "macos");
         let is_windows = cfg!(target_os = "windows");
+        let theme = cx.theme().clone();
+        let expanded = self.rail_wanted_expanded;
 
         let toggle = Button::new("toggle-sidebar")
             .ghost()
+            .small()
             .child(
-                (if self.sidebar_hidden {
-                    AppIcon::PanelLeftOpen
-                } else {
+                (if expanded {
                     AppIcon::PanelLeftClose
+                } else {
+                    AppIcon::PanelLeftOpen
                 })
                 .view(),
             )
+            .tooltip(t(
+                if expanded {
+                    shell::Text::CollapseSidebar
+                } else {
+                    shell::Text::ExpandSidebar
+                },
+                cx,
+            ))
             .on_click(cx.listener(|this, _, _, cx| {
-                this.sidebar_hidden = !this.sidebar_hidden;
-                Session::set_sidebar_collapsed(this.sidebar_hidden, cx);
+                this.rail_wanted_expanded = !this.rail_wanted_expanded;
+                Session::set_sidebar_collapsed(!this.rail_wanted_expanded, cx);
                 cx.notify();
             }))
             // Exclude the button's hitbox from the surrounding Windows caption
             // region so WM_NCHITTEST leaves its click with the application.
             .when(is_windows, |this| this.occlude());
 
-        let settings = Button::new("open-settings")
-            .ghost()
-            .child(AppIcon::Settings.view())
-            .on_click({
-                // The dialog's Features page edits this pane's tool list, so it
-                // is handed a handle to it. Weak, and taken here rather than
-                // inside the closure: `Button::on_click` is given an `&mut App`,
-                // not a `Context<Self>`.
-                let layout = cx.entity().downgrade();
-                move |_, window, cx| settings::open(layout.clone(), window, cx)
+        // `Dodo / <tool>`. The product name is the one literal that is never
+        // translated; the tool is whatever the pane is showing.
+        let crumb = h_flex()
+            .gap_1p5()
+            .items_center()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_size(px(12.))
+            .text_color(theme.muted_foreground)
+            .child(
+                AppIcon::Dodo
+                    .view()
+                    .with_size(px(15.))
+                    .text_color(theme.primary),
+            )
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.foreground)
+                    .child("Dodo"),
+            )
+            .when_some(self.active, |this, view| {
+                this.child("/").child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.foreground)
+                        .child(t(view.title(), cx)),
+                )
+            });
+
+        let omnibar = h_flex()
+            .id("omnibar")
+            .h(px(27.))
+            .w(px(OMNIBAR_WIDTH))
+            .min_w(px(OMNIBAR_MIN_WIDTH))
+            .px_2()
+            .gap_2()
+            .items_center()
+            .justify_between()
+            .rounded(px(8.))
+            .bg(theme.background)
+            .border_1()
+            .border_color(theme.border)
+            .text_size(px(11.5))
+            .text_color(theme.muted_foreground)
+            .cursor_pointer()
+            .hover(|this| this.border_color(theme.input).text_color(theme.foreground))
+            .tooltip({
+                let hint = t(shell::Text::QuickNavigation, cx);
+                move |window, cx| Tooltip::new(hint.clone()).build(window, cx)
             })
-            .when(is_windows, |this| this.occlude());
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.navigate_from_clipboard(window, cx);
+            }))
+            .when(is_windows, |this| this.occlude())
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(AppIcon::Search.view().with_size(px(13.)))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(t(shell::Text::OmnibarPlaceholder, cx)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .px_1()
+                    .rounded(px(4.))
+                    .bg(theme.muted)
+                    .border_1()
+                    .border_color(theme.border)
+                    .font_family(theme.mono_font_family.clone())
+                    .text_size(px(10.))
+                    .text_color(theme.muted_foreground)
+                    .child(omnibar_shortcut()),
+            );
 
         // Shown only when a check has found a newer version — the button is
         // absent otherwise. Opens the very dialog the sidebar's old "Check for
@@ -615,7 +774,7 @@ impl Layout {
         // the updater's `AvailableUpdate` global, not a second mechanism.
         let update = updater::AvailableUpdate::get(cx).map(|info| {
             Button::new("update-available")
-                .h(TITLE_BAR_HEIGHT - px(8.))
+                .small()
                 .child(
                     h_flex()
                         .gap_1()
@@ -627,33 +786,105 @@ impl Layout {
                 .when(is_windows, |this| this.occlude())
         });
 
-        let mark = div()
-            .flex()
+        let dark = theme.is_dark();
+        let theme_toggle = Button::new("toggle-theme")
+            .ghost()
+            .small()
+            .child(if dark { AppIcon::Sun } else { AppIcon::Moon }.view())
+            .tooltip(t(
+                if dark {
+                    shell::Text::SwitchToLightTheme
+                } else {
+                    shell::Text::SwitchToDarkTheme
+                },
+                cx,
+            ))
+            .on_click(|_, _, cx| settings::toggle_theme(cx))
+            .when(is_windows, |this| this.occlude());
+
+        // Equal outer thirds (`flex_1` is a zero basis) are what centre the
+        // omnibar on the window instead of on whatever the crumb leaves over.
+        let left = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
             .items_center()
-            .justify_center()
-            .size_6()
-            .mr_1()
-            .child(AppIcon::Dodo.view().with_size(px(20.)));
+            .child(toggle)
+            .child(crumb);
+        let right = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1p5()
+            .items_center()
+            .justify_end()
+            .pr_2()
+            .children(update)
+            .children(self.input_language_pill(cx))
+            .child(theme_toggle);
 
-        let divider = || div().w(px(1.)).h_5().bg(cx.theme().title_bar_border);
+        TitleBar::new()
+            .h(px(TITLEBAR_HEIGHT))
+            // Solid, not the library's gradient: the bar is a flat chrome level
+            // and the hairline under it is the library's own `title_bar_border`.
+            .bg(theme.title_bar)
+            .child(
+                h_flex()
+                    .size_full()
+                    .gap_2()
+                    .items_center()
+                    .child(left)
+                    .child(omnibar)
+                    .child(right),
+            )
+    }
 
-        let mut left = h_flex().items_center().gap_1();
-        let mut right = h_flex().items_center().gap_1();
-
-        // The Dodo mark rides on the edge opposite the OS controls.
-        if controls_on_left {
-            left = left.child(toggle);
-            right = right
-                .children(update)
-                .child(settings)
-                .child(divider())
-                .child(mark);
-        } else {
-            left = left.child(mark).child(divider()).child(toggle);
-            right = right.children(update).child(settings);
+    /// The input-language pill (`VI · Telex`, `EN`, …) — one click advances to
+    /// the next enabled language, which is what the tray's menu and the live
+    /// switch shortcut do too.
+    ///
+    /// `None` where dodo has no input method, a *value* chosen by [`cfg!`]: the
+    /// code compiles everywhere, and the global it reads exists everywhere.
+    fn input_language_pill(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        if !INPUT_METHOD_HOST {
+            return None;
         }
-
-        TitleBar::new().child(left).child(right)
+        let language = InputMethod::language(cx);
+        let label = input_language_text(language, InputMethod::settings(cx).scheme);
+        let theme = cx.theme().clone();
+        let live = language != LanguageId::English;
+        Some(
+            h_flex()
+                .id("input-language-pill")
+                .h(px(24.))
+                .px_2()
+                .gap_1p5()
+                .items_center()
+                .flex_shrink_0()
+                .rounded(px(6.))
+                .bg(theme.muted)
+                .border_1()
+                .border_color(theme.border)
+                .text_size(px(11.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.foreground)
+                .cursor_pointer()
+                .hover(|this| this.border_color(theme.primary))
+                .tooltip({
+                    let hint = t(shell::Text::SwitchInputLanguage, cx);
+                    move |window, cx| Tooltip::new(hint.clone()).build(window, cx)
+                })
+                .on_click(|_, _, cx| {
+                    let next = InputMethod::active_languages(cx).next(InputMethod::language(cx));
+                    InputMethod::set_language(next, cx);
+                })
+                .when(cfg!(target_os = "windows"), |this| this.occlude())
+                .child(div().size(px(6.)).rounded_full().bg(if live {
+                    theme.success
+                } else {
+                    theme.muted_foreground
+                }))
+                .child(t(label, cx)),
+        )
     }
 
     fn tool_pane(&self, view: View) -> Div {
@@ -666,55 +897,301 @@ impl Layout {
             .child(main_pane().child(self.panes.place(view, tool_box())))
     }
 
-    /// The icon-only sidebar rail: one large glyph per **visible** tool, in the
-    /// user's own order, each naming itself and its shortcut on hover.
-    fn rail(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        v_flex()
+    /// The rail: the tools in blocks, scrolling if there are more than fit, and
+    /// Quick navigation and Settings anchored under them.
+    ///
+    /// **The tracked scroll element holds tool rows and nothing else** —
+    /// `rail_gap` finds the row under a drag by *child index* into
+    /// `rail_bounds`, so a hairline or a block name as a child of its own would
+    /// shift every index after it. They ride inside the row they precede.
+    fn rail(&self, expanded: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let views: Vec<View> = self.visible_tools().collect();
+        let rows: Vec<_> = views
+            .iter()
+            .enumerate()
+            .map(|(index, &view)| {
+                let previous = index.checked_sub(1).map(|before| views[before]);
+                self.rail_item(index, view, previous, expanded, cx)
+            })
+            .collect();
+
+        let tools = v_flex()
             .id("sidebar-rail")
             .track_scroll(&self.rail_bounds)
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .gap_0p5()
+            .overflow_y_scroll()
+            .children(rows);
+
+        let layout = cx.entity();
+        let weak = layout.downgrade();
+        let footer = v_flex()
+            .w_full()
+            .flex_shrink_0()
+            .gap_0p5()
+            .child(rail_separator(cx))
+            .child(
+                rail_button(
+                    "rail-quick-nav",
+                    AppIcon::Zap,
+                    t(shell::Text::QuickNavigation, cx),
+                    Some(omnibar_shortcut().to_owned()),
+                    false,
+                    expanded,
+                    cx,
+                )
+                .on_click(move |_, window, cx| {
+                    layout.update(cx, |this, cx| {
+                        this.navigate_from_clipboard(window, cx);
+                    });
+                }),
+            )
+            .child(
+                rail_button(
+                    "open-settings",
+                    AppIcon::Settings,
+                    t(shell::Text::Settings, cx),
+                    Some(settings_shortcut().to_owned()),
+                    false,
+                    expanded,
+                    cx,
+                )
+                .on_click(move |_, window, cx| settings::open(weak.clone(), window, cx)),
+            );
+
+        v_flex()
             .h_full()
             .flex_shrink_0()
-            .w(px(SIDEBAR_RAIL_WIDTH))
+            .w(px(if expanded {
+                RAIL_EXPANDED_WIDTH
+            } else {
+                RAIL_COLLAPSED_WIDTH
+            }))
+            .px(px(RAIL_PADDING))
             .py_2()
-            .gap_1()
-            .items_center()
             .bg(cx.theme().sidebar)
             .border_r_1()
             .border_color(cx.theme().sidebar_border)
-            .children(
-                self.visible_tools()
-                    .enumerate()
-                    .map(|(index, view)| self.rail_item(index, view, cx)),
-            )
+            .child(tools)
+            .child(footer)
     }
 
-    /// One rail row: the tool's glyph, its active highlight, and its hover label
-    /// — the tool's own translated name, followed by the `Cmd`/`Ctrl` shortcut
-    /// that reaches it. The label and the binding are one [`section_shortcut`]
-    /// apart, so they read the same key.
-    fn rail_item(&self, index: usize, view: View, cx: &Context<Self>) -> impl IntoElement + use<> {
+    /// One tool's row: its button, the active marker, and — where the group
+    /// changes — the hairline and, expanded, the block's name above it.
+    fn rail_item(
+        &self,
+        index: usize,
+        view: View,
+        previous: Option<View>,
+        expanded: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let layout = cx.entity();
-        let name = t(view.title(), cx);
-        let tooltip: SharedString = match section_shortcut(index) {
-            Some(shortcut) => format!("{name}  {shortcut}").into(),
-            None => name,
-        };
+        let active = self.active == Some(view);
+        let button = rail_button(
+            view.code(),
+            view.icon(),
+            t(view.title(), cx),
+            section_shortcut(index),
+            active,
+            expanded,
+            cx,
+        )
+        .on_click(move |_, _, cx| {
+            layout.update(cx, |this, cx| this.activate(view, cx));
+        });
 
-        let button = Button::new(view.code())
-            .ghost()
-            .selected(self.active == Some(view))
-            .w(px(SIDEBAR_RAIL_WIDTH - 12.))
-            .tooltip(tooltip)
-            .child(view.icon().view().with_size(px(SIDEBAR_ICON_SIZE)))
-            .on_click(move |_, _, cx| {
-                layout.update(cx, |this, cx| this.activate(view, cx));
-            });
-        self.draggable_row(button, view, index, cx)
+        let theme = cx.theme();
+        let starts_block = previous.is_none_or(|before| before.group() != view.group());
+        let header = starts_block.then(|| {
+            v_flex()
+                .when(previous.is_some(), |this| this.child(rail_separator(cx)))
+                .when(expanded, |this| {
+                    this.child(
+                        div()
+                            .px_2()
+                            .pt_1p5()
+                            .pb_0p5()
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_size(px(10.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.muted_foreground)
+                            .child(t(view.group().title(), cx).to_uppercase()),
+                    )
+                })
+        });
+        let marker = active.then(|| {
+            div()
+                .absolute()
+                .left(px(-RAIL_PADDING))
+                .top(px(7.))
+                .bottom(px(7.))
+                .w(px(2.5))
+                .rounded_r(px(3.))
+                .bg(theme.sidebar_primary)
+        });
+        self.draggable_row(button, view, index, header, marker, cx)
+    }
+
+    /// The 26px status bar. See the module doc: shell-level, for now.
+    fn status_bar(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        h_flex()
+            .h(px(STATUS_BAR_HEIGHT))
+            .w_full()
+            .flex_shrink_0()
+            .px_3()
+            .items_center()
+            .justify_between()
+            .bg(theme.status_bar)
+            .border_t_1()
+            .border_color(theme.status_bar_border)
+            .text_size(px(11.))
+            .text_color(theme.muted_foreground)
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .items_center()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(div().size(px(6.)).rounded_full().bg(theme.success))
+                    .child(match self.active {
+                        Some(view) => status_text(view, cx),
+                        None => t(shell::Text::ToolsDetached, cx),
+                    }),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .font_family(theme.mono_font_family.clone())
+                    .child(format!("v{}", VERSION_INFO.version)),
+            )
+    }
+}
+
+/// One rail row, drawn the same for a tool and for the foot's two entries:
+/// the glyph, and — expanded — the name and the shortcut.
+///
+/// `active` is a *tint*, not the library's selected fill: the fill is a
+/// neutral step, and the rail's active row is the one place the theme's
+/// accent is spent.
+fn rail_button(
+    id: impl Into<ElementId>,
+    icon: AppIcon,
+    name: SharedString,
+    shortcut: Option<String>,
+    active: bool,
+    expanded: bool,
+    cx: &App,
+) -> Button {
+    let theme = cx.theme();
+    let tooltip: SharedString = match &shortcut {
+        Some(shortcut) => format!("{name}  {shortcut}").into(),
+        None => name.clone(),
+    };
+    let content = h_flex()
+        .w_full()
+        .gap_2p5()
+        .items_center()
+        .when(!expanded, |row| row.justify_center())
+        .child(icon.view().with_size(px(SIDEBAR_ICON_SIZE)))
+        .when(expanded, |row| {
+            row.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(name),
+            )
+            .when_some(shortcut, |row, shortcut| {
+                row.child(
+                    div()
+                        .flex_shrink_0()
+                        .font_family(theme.mono_font_family.clone())
+                        .text_size(px(10.))
+                        .text_color(theme.muted_foreground)
+                        .child(shortcut),
+                )
+            })
+        });
+
+    let (fg, bg) = if active {
+        (theme.sidebar_accent_foreground, theme.sidebar_accent)
+    } else {
+        (theme.sidebar_foreground, gpui_kit::transparent_black())
+    };
+    Button::new(id)
+        .ghost()
+        .w_full()
+        .h(px(RAIL_ITEM_HEIGHT))
+        .px_2p5()
+        .rounded(px(8.))
+        .text_color(fg)
+        .bg(bg)
+        .tooltip(tooltip)
+        .child(content)
+}
+
+/// `Tool · Block` — two independently translated names and a separator that
+/// carries no language, so nothing is concatenated *into* a sentence.
+fn status_text(view: View, cx: &App) -> SharedString {
+    format!("{} · {}", t(view.title(), cx), t(view.group().title(), cx)).into()
+}
+
+/// The hairline between rail blocks.
+fn rail_separator(cx: &App) -> Div {
+    div()
+        .h(px(1.))
+        .mx_1p5()
+        .my(px(7.))
+        .bg(cx.theme().sidebar_border)
+}
+
+/// Whether this build has an input method, so the title bar's pill exists.
+/// `cfg!` rather than `#[cfg]`: see the repository's platform-conditional rule.
+const INPUT_METHOD_HOST: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+
+/// What the pill reads for a language, as a [`shell::Text`] — the four forms
+/// are terms, the same in every language.
+fn input_language_text(language: LanguageId, scheme: Scheme) -> shell::Text {
+    match (language, scheme) {
+        (LanguageId::English, _) => shell::Text::ImeEnglish,
+        (LanguageId::Vietnamese, Scheme::Telex) => shell::Text::ImeVietnameseTelex,
+        (LanguageId::Vietnamese, Scheme::Vni) => shell::Text::ImeVietnameseVni,
+        (LanguageId::Japanese, _) => shell::Text::ImeJapanese,
+    }
+}
+
+/// The chord of quick navigation as the omnibar and the rail show it.
+const fn omnibar_shortcut() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌘K"
+    } else {
+        "Ctrl+K"
+    }
+}
+
+/// The chord of Settings as the rail shows it.
+const fn settings_shortcut() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌘,"
+    } else {
+        "Ctrl+,"
     }
 }
 
 impl Render for Layout {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let expanded = rail_is_expanded(self.rail_wanted_expanded, window.viewport_size().width);
         v_flex()
             // The pane is where quick navigation's and the section shortcuts'
             // key bindings live, and `track_focus` is what puts this node in a
@@ -728,6 +1205,7 @@ impl Render for Layout {
             .on_action(cx.listener(Self::quick_navigate))
             .on_action(cx.listener(Self::leave_insert_mode))
             .on_action(cx.listener(Self::activate_section))
+            .on_action(cx.listener(Self::open_settings))
             .map(|root| tabs::drag_events(root, cx.entity()))
             .size_full()
             .bg(cx.theme().background)
@@ -737,9 +1215,7 @@ impl Render for Layout {
                     .w_full()
                     .flex_1()
                     .min_h_0()
-                    // The toggle hides the whole rail; shown, it is the icon
-                    // sidebar.
-                    .when(!self.sidebar_hidden, |this| this.child(self.rail(cx)))
+                    .child(self.rail(expanded, cx))
                     .child(match self.active {
                         Some(view) => self.tool_pane(view),
                         None => div()
@@ -752,6 +1228,7 @@ impl Render for Layout {
                             .child(t(shell::Text::ToolsDetached, cx)),
                     }),
             )
+            .child(self.status_bar(cx))
     }
 }
 
@@ -762,8 +1239,9 @@ mod tests {
 
     use super::{
         Layout, MAIN_MIN_HEIGHT, MAIN_MIN_WIDTH, PANE_CHROME_HEIGHT, PANE_CHROME_WIDTH,
-        SECTION_SHORTCUTS, SIDEBAR_RAIL_WIDTH, main_pane, section_shortcut, tool_box,
-        window_min_size,
+        RAIL_COLLAPSED_WIDTH, RAIL_EXPANDED_WIDTH, SECTION_SHORTCUTS, STATUS_BAR_HEIGHT,
+        TITLEBAR_HEIGHT, input_language_text, main_pane, rail_is_expanded, section_shortcut,
+        tool_box, window_min_size,
     };
     use crate::quick_nav::models::detect::{Detector, Patterns, detect_among};
     use crate::session::models::features::Features;
@@ -831,15 +1309,15 @@ mod tests {
     #[test]
     fn the_first_nine_sections_carry_a_one_based_shortcut() {
         let modifier = if cfg!(target_os = "macos") {
-            "Cmd"
+            "⌘"
         } else {
-            "Ctrl"
+            "Ctrl+"
         };
 
         for index in 0..SECTION_SHORTCUTS {
             assert_eq!(
                 section_shortcut(index).as_deref(),
-                Some(format!("{modifier}+{}", index + 1)).as_deref(),
+                Some(format!("{modifier}{}", index + 1)).as_deref(),
             );
         }
         // The tenth tool and beyond has no digit key, so no shortcut label.
@@ -930,18 +1408,21 @@ mod tests {
     }
 
     /// Trap 7's second half. `crate::tools` proves neither Settings nor the
-    /// updater is a row in the table; this proves the Settings button is still
-    /// reachable — it moved to the title bar, and the Features page it opens is
-    /// the only way back from a sidebar the user has cut down to one tool.
+    /// updater is a row in the table; this proves the Settings entry is still
+    /// reachable — it lives at the rail's foot, with a binding, and the Features
+    /// page it opens is the only way back from a sidebar the user has cut down
+    /// to one tool.
     #[test]
-    fn settings_stays_reachable_from_the_title_bar() {
+    fn settings_stays_reachable_from_the_rail_and_the_keyboard() {
         let source = include_str!("layout.rs");
-        let title_bar = item_source(source, "fn title_bar(&self");
+        let rail = item_source(source, "fn rail(&self");
         assert!(
-            title_bar.contains("\"open-settings\""),
-            "the Settings button has left the title bar; the Features page \
-             assumes it is always reachable",
+            rail.contains("\"open-settings\"") && rail.contains("settings::open"),
+            "the Settings entry has left the rail; the Features page assumes it \
+             is always reachable",
         );
+        let init = item_source(source, "pub fn init(cx: &mut App)");
+        assert!(init.contains("\"cmd-,\"") && init.contains("\"ctrl-,\""));
     }
 
     /// Every rail icon still names itself on hover — the icon rail is the only
@@ -951,8 +1432,9 @@ mod tests {
     fn every_rail_icon_names_itself_and_its_shortcut_on_hover() {
         let source = include_str!("layout.rs");
         let rail_item = item_source(source, "fn rail_item(&self");
-        assert!(rail_item.contains(".tooltip("));
         assert!(rail_item.contains("section_shortcut(index)"));
+        let rail_button = item_source(source, "fn rail_button(");
+        assert!(rail_button.contains(".tooltip("));
     }
 
     // ---- quick navigation meets the tool list ------------------------------
@@ -1044,18 +1526,55 @@ mod tests {
     // ---- the window floor --------------------------------------------------
 
     #[test]
-    fn the_smallest_allowed_window_holds_the_title_bar_rail_and_pane_minimum() {
-        use gpui_kit::component::TITLE_BAR_HEIGHT;
-
+    fn the_smallest_allowed_window_holds_the_chrome_rail_and_pane_minimum() {
         let min = window_min_size();
 
         assert_eq!(
             min.width,
-            px(SIDEBAR_RAIL_WIDTH + PANE_CHROME_WIDTH + MAIN_MIN_WIDTH)
+            px(RAIL_COLLAPSED_WIDTH + PANE_CHROME_WIDTH + MAIN_MIN_WIDTH)
         );
         assert_eq!(
             min.height,
-            TITLE_BAR_HEIGHT + px(PANE_CHROME_HEIGHT + MAIN_MIN_HEIGHT)
+            px(TITLEBAR_HEIGHT + STATUS_BAR_HEIGHT + PANE_CHROME_HEIGHT + MAIN_MIN_HEIGHT)
+        );
+    }
+
+    /// The labelled rail is only *drawn* when the pane keeps its floor beside
+    /// it, and the choice is not lost on the way: the same `wanted` is honoured
+    /// again the moment the window widens.
+    #[test]
+    fn the_labelled_rail_yields_to_a_narrow_window_without_forgetting() {
+        let fits = RAIL_EXPANDED_WIDTH + PANE_CHROME_WIDTH + MAIN_MIN_WIDTH;
+        assert!(rail_is_expanded(true, px(fits)));
+        assert!(!rail_is_expanded(true, px(fits - 1.)));
+        assert!(!rail_is_expanded(false, px(fits + 400.)));
+        // The smallest window the platform allows is always icons.
+        assert!(!rail_is_expanded(true, window_min_size().width));
+    }
+
+    /// The pill's four readings, and that Vietnamese is the only one that
+    /// depends on the typing scheme.
+    #[test]
+    fn the_input_pill_reads_language_and_scheme() {
+        use crate::i18n::shell::Text;
+        use crate::input_method::models::settings::Scheme;
+        use dodo_ime_core::LanguageId;
+
+        assert_eq!(
+            input_language_text(LanguageId::English, Scheme::Vni),
+            Text::ImeEnglish
+        );
+        assert_eq!(
+            input_language_text(LanguageId::Vietnamese, Scheme::Telex),
+            Text::ImeVietnameseTelex
+        );
+        assert_eq!(
+            input_language_text(LanguageId::Vietnamese, Scheme::Vni),
+            Text::ImeVietnameseVni
+        );
+        assert_eq!(
+            input_language_text(LanguageId::Japanese, Scheme::Telex),
+            Text::ImeJapanese
         );
     }
 

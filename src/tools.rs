@@ -94,6 +94,7 @@ macro_rules! tools {
             code: $code:literal,
             title: $title:expr,
             icon: $icon:expr,
+            group: $group:expr,
             $(hosts: $hosts:meta,)?
             pane: $field:ident : $pane:ty,
             $(pastes: [$($paste:ident),* $(,)?],)?
@@ -178,6 +179,13 @@ macro_rules! tools {
             pub fn icon(self) -> AppIcon {
                 match self {
                     $( View::$name => $icon, )*
+                }
+            }
+
+            /// Which block of the rail the tool sits in. See [`Group`].
+            pub fn group(self) -> $crate::tools::Group {
+                match self {
+                    $( View::$name => $group, )*
                 }
             }
 
@@ -318,11 +326,67 @@ macro_rules! tools {
 }
 
 tools! {
-    /// dodo's default tool, and what an unrecognised saved code falls back to.
+    ApiExplorer {
+        code: "api-explorer",
+        title: shell::Text::ApiExplorerTitle,
+        icon: AppIcon::Globe,
+        group: Group::InfraData,
+        pane: api_explorer: crate::api_explorer::ApiExplorer,
+        pastes: [Curl],
+    }
+
+    /// One flat row like every other tool: its four pages are the rail inside
+    /// `DockerView`, not sidebar children.
+    Docker {
+        code: "docker",
+        title: docker::Text::Docker,
+        icon: AppIcon::Container,
+        group: Group::InfraData,
+        pane: docker: crate::docker::DockerView,
+    }
+
+    Database {
+        code: "database",
+        title: shell::Text::DatabaseTitle,
+        icon: AppIcon::Database,
+        group: Group::InfraData,
+        pane: database: crate::database::DatabaseView,
+        pastes: [DatabaseUri],
+    }
+
+    /// Opens the *Visual* block. It accepts no quick-navigation paste.
+    Diagram {
+        code: "diagram",
+        title: shell::Text::DiagramTitle,
+        icon: AppIcon::Workflow,
+        group: Group::Visual,
+        pane: diagram: crate::flow::FlowView,
+    }
+
+    Mermaid {
+        code: "mermaid",
+        title: shell::Text::MermaidTitle,
+        icon: AppIcon::Mermaid,
+        group: Group::Visual,
+        pane: mermaid: crate::mermaid::MermaidView,
+        pastes: [Mermaid],
+    }
+
+    Cleaner {
+        code: "cleaner",
+        title: shell::Text::CleanerTitle,
+        icon: AppIcon::Cleaner,
+        group: Group::Utilities,
+        pane: cleaner: crate::cleaner::CleanerView,
+    }
+
+    /// dodo's default tool (see [`View::DEFAULT`]), and what an unrecognised
+    /// saved code falls back to.
     JsonFormatter {
         code: "json-formatter",
         title: shell::Text::JsonFormatterTitle,
         icon: AppIcon::Json,
+        group: Group::Utilities,
         pane: json_formatter: crate::json_formatter::JsonFormatter,
         pastes: [Json],
     }
@@ -333,79 +397,64 @@ tools! {
         code: "encoder-decoder",
         title: shell::Text::EncoderDecoderTitle,
         icon: AppIcon::Binary,
+        group: Group::Utilities,
         pane: encoder_decoder: crate::encoder_decoder::EncoderDecoder,
         pastes: [Jwt, Base64],
     }
 
-    ApiExplorer {
-        code: "api-explorer",
-        title: shell::Text::ApiExplorerTitle,
-        icon: AppIcon::Globe,
-        pane: api_explorer: crate::api_explorer::ApiExplorer,
-        pastes: [Curl],
-    }
-
-    Cleaner {
-        code: "cleaner",
-        title: shell::Text::CleanerTitle,
-        icon: AppIcon::Cleaner,
-        pane: cleaner: crate::cleaner::CleanerView,
-    }
-
-    /// One flat row like every other tool: its four pages are the rail inside
-    /// `DockerView`, not sidebar children.
-    Docker {
-        code: "docker",
-        title: docker::Text::Docker,
-        icon: AppIcon::Container,
-        pane: docker: crate::docker::DockerView,
-    }
-
-    Database {
-        code: "database",
-        title: shell::Text::DatabaseTitle,
-        icon: AppIcon::Database,
-        pane: database: crate::database::DatabaseView,
-        pastes: [DatabaseUri],
-    }
-
-    Mermaid {
-        code: "mermaid",
-        title: shell::Text::MermaidTitle,
-        icon: AppIcon::Mermaid,
-        pane: mermaid: crate::mermaid::MermaidView,
-        pastes: [Mermaid],
-    }
-
-    /// Last, which is also where its settings page sat. It is the one tool most
-    /// people will open once, install from, and never come back to — and the
-    /// one that exists only where a native host does. Linux stays hidden until
-    /// it has its own host rather than showing a dead install row.
+    /// Last in the *Utilities* block, which is also where its settings page
+    /// sat. It is the one tool most people will open once, install from, and
+    /// never come back to — and the one that exists only where a native host
+    /// does. Linux stays hidden until it has its own host rather than showing
+    /// a dead install row.
     InputMethod {
         code: "input-method",
         title: shell::Text::InputMethod,
         icon: AppIcon::Keyboard,
+        group: Group::Utilities,
         hosts: any(target_os = "macos", target_os = "windows"),
         pane: input_method: crate::input_method::views::InputMethodView,
     }
+}
 
-    /// Last by design: the canvas stayed out of the app until every editing
-    /// phase was complete. It accepts no quick-navigation paste.
-    Diagram {
-        code: "diagram",
-        title: shell::Text::DiagramTitle,
-        icon: AppIcon::Workflow,
-        pane: diagram: crate::flow::FlowView,
+/// The block of the rail a tool is drawn in, with a hairline between blocks.
+///
+/// **Presentation only.** The order the sidebar lists tools in is still the
+/// user's (`Layout::features`, persisted), and a tool is *not* pinned to its
+/// block: a user who has dragged the Cleaner above the Docker row sees the
+/// hairline where the group changes, not a tool snapped back. The table's own
+/// row order is what makes the default sidebar read as three blocks, so keep
+/// a block's rows adjacent.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Group {
+    /// API Explorer, Docker, Database.
+    InfraData,
+    /// Diagram, Mermaid.
+    Visual,
+    /// Cleaner, JSON, Encoder/Decoder, Input method.
+    Utilities,
+}
+
+impl Group {
+    /// The block's name, shown over it when the rail is expanded.
+    pub fn title(self) -> Str {
+        match self {
+            Group::InfraData => shell::Text::GroupInfraData,
+            Group::Visual => shell::Text::GroupVisual,
+            Group::Utilities => shell::Text::GroupUtilities,
+        }
+        .into()
     }
 }
 
 impl View {
     /// The tool dodo opens on when nothing has been saved, and the one an
-    /// unrecognised saved code falls back to.
+    /// unrecognised saved code falls back to — unless the user has hidden it,
+    /// when [`View::shown`] opens the first tool they left visible instead.
     ///
     /// Written out rather than taken as the table's first row: which tool is
-    /// the default is its own decision, and it should survive a reorder of the
-    /// sidebar's default order.
+    /// the default is its own decision, and it survives a reorder of the
+    /// sidebar's default order (the rail's blocks put it seventh).
     const DEFAULT: View = View::JsonFormatter;
 
     /// The tool to show, given the one that was asked for.
@@ -419,11 +468,15 @@ impl View {
     ///
     /// **Anything unrecognised therefore opens the app rather than refusing
     /// to**, which is what the `from_code` this replaced existed for.
-    /// [`View::DEFAULT`] is the last resort for a build with no tools at all,
-    /// and is unreachable while [`View::ALL`] is non-empty.
+    /// Nothing saved, or a code this build does not know, asks for
+    /// [`View::DEFAULT`]; it is also the last resort for a build with no tools
+    /// at all.
     pub(crate) fn shown(features: &Features, wanted: Option<&str>) -> View {
+        let wanted = wanted
+            .filter(|code| View::lookup(code).is_some())
+            .unwrap_or(View::DEFAULT.code());
         features
-            .active(wanted)
+            .active(Some(wanted))
             .and_then(View::lookup)
             .unwrap_or(View::DEFAULT)
     }
@@ -434,7 +487,7 @@ mod tests {
     use gpui_kit::SharedString;
     use gpui_kit::component::IconNamed as _;
 
-    use super::{AVAILABLE, View};
+    use super::{AVAILABLE, Group, View};
     use crate::i18n::{Str, docker};
     use crate::quick_nav::models::detect::Detector;
     use crate::session::models::features::Features;
@@ -479,6 +532,7 @@ mod tests {
                 code: "probe-everywhere",
                 title: shell::Text::JsonFormatterTitle,
                 icon: AppIcon::Json,
+                group: crate::tools::Group::Utilities,
                 pane: everywhere: crate::json_formatter::JsonFormatter,
                 pastes: [Json, Jwt, Base64, Mermaid],
             }
@@ -490,6 +544,7 @@ mod tests {
                 code: "probe-always",
                 title: shell::Text::EncoderDecoderTitle,
                 icon: AppIcon::Binary,
+                group: crate::tools::Group::Utilities,
                 hosts: all(),
                 pane: always: crate::json_formatter::JsonFormatter,
                 pastes: [Curl],
@@ -503,6 +558,7 @@ mod tests {
                 code: "probe-never",
                 title: shell::Text::DatabaseTitle,
                 icon: AppIcon::Database,
+                group: crate::tools::Group::Utilities,
                 hosts: any(),
                 pane: never: crate::json_formatter::JsonFormatter,
                 pastes: [DatabaseUri],
@@ -579,15 +635,15 @@ mod tests {
         assert_eq!(
             codes,
             [
-                "json-formatter",
-                "encoder-decoder",
                 "api-explorer",
-                "cleaner",
                 "docker",
                 "database",
-                "mermaid",
-                "input-method",
                 "diagram",
+                "mermaid",
+                "cleaner",
+                "json-formatter",
+                "encoder-decoder",
+                "input-method",
             ]
         );
 
@@ -606,18 +662,18 @@ mod tests {
         let codes: Vec<&str> = View::codes().to_vec();
 
         let mut expected = vec![
-            "json-formatter",
-            "encoder-decoder",
             "api-explorer",
-            "cleaner",
             "docker",
             "database",
+            "diagram",
             "mermaid",
+            "cleaner",
+            "json-formatter",
+            "encoder-decoder",
         ];
         if INPUT_METHOD_HOST {
             expected.push("input-method");
         }
-        expected.push("diagram");
         assert_eq!(codes, expected);
     }
 
@@ -627,51 +683,38 @@ mod tests {
     /// what this build has. Asserting the whole of both rather than a prefix,
     /// so a tool cannot be dropped from the middle of either unnoticed.
     #[test]
-    fn the_sidebar_lists_every_tool_once_with_diagram_last() {
-        assert_eq!(
-            View::DECLARED,
-            [
-                View::JsonFormatter,
-                View::EncoderDecoder,
-                View::ApiExplorer,
-                View::Cleaner,
-                View::Docker,
-                View::Database,
-                View::Mermaid,
-                View::InputMethod,
-                View::Diagram,
-            ]
-        );
+    fn the_sidebar_lists_every_tool_once_in_three_blocks() {
+        let declared = [
+            View::ApiExplorer,
+            View::Docker,
+            View::Database,
+            View::Diagram,
+            View::Mermaid,
+            View::Cleaner,
+            View::JsonFormatter,
+            View::EncoderDecoder,
+            View::InputMethod,
+        ];
+        assert_eq!(View::DECLARED, declared);
 
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        assert_eq!(
-            View::ALL,
-            [
-                View::JsonFormatter,
-                View::EncoderDecoder,
-                View::ApiExplorer,
-                View::Cleaner,
-                View::Docker,
-                View::Database,
-                View::Mermaid,
-                View::InputMethod,
-                View::Diagram,
-            ]
-        );
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        assert_eq!(
-            View::ALL,
-            [
-                View::JsonFormatter,
-                View::EncoderDecoder,
-                View::ApiExplorer,
-                View::Cleaner,
-                View::Docker,
-                View::Database,
-                View::Diagram,
-                View::Mermaid,
-            ]
-        );
+        // This build has the declared list minus what the platform lacks, in
+        // the same order.
+        let expected: Vec<View> = declared
+            .into_iter()
+            .filter(|view| INPUT_METHOD_HOST || *view != View::InputMethod)
+            .collect();
+        assert_eq!(View::ALL.as_slice(), expected.as_slice());
+
+        // The rail's blocks are contiguous in the default order, so the
+        // default sidebar reads as three blocks with two hairlines between.
+        let mut changes = 0;
+        for pair in View::ALL.windows(2) {
+            changes += usize::from(pair[0].group() != pair[1].group());
+        }
+        assert_eq!(changes, 2);
+        assert_eq!(View::ApiExplorer.group(), Group::InfraData);
+        assert_eq!(View::Mermaid.group(), Group::Visual);
+        assert_eq!(View::Cleaner.group(), Group::Utilities);
 
         // One row per tool: Docker and Database are each a single entry, not a
         // group of children — an icon-collapsed sidebar renders no children at
@@ -775,10 +818,10 @@ mod tests {
             &visible[..5],
             &[
                 View::Docker,
-                View::JsonFormatter,
-                View::EncoderDecoder,
                 View::ApiExplorer,
                 View::Database,
+                View::Diagram,
+                View::Mermaid,
             ]
         );
         assert!(!visible.contains(&View::Cleaner));
@@ -794,9 +837,10 @@ mod tests {
     }
 
     /// The requirement that keeps a renamed or removed tool from being a failure
-    /// to start: anything unrecognised opens the first tool the sidebar lists.
+    /// to start: anything unrecognised opens the default tool, wherever the
+    /// sidebar's default order puts it.
     #[test]
-    fn an_unknown_or_absent_code_falls_back_to_the_first_visible_tool() {
+    fn an_unknown_or_absent_code_opens_the_default_tool() {
         for code in [
             None,
             Some(""),
@@ -827,7 +871,7 @@ mod tests {
 
         assert_eq!(
             View::shown(&features, Some(View::JsonFormatter.code())),
-            View::EncoderDecoder,
+            View::ApiExplorer,
         );
     }
 
@@ -840,11 +884,13 @@ mod tests {
             .set_enabled(View::Docker.code(), false)
             .expect("six others remain");
 
-        assert_eq!(View::shown(&features, None), View::Database);
         assert_eq!(
             View::shown(&features, Some(View::Docker.code())),
             View::Database,
         );
+        // Nothing saved asks for the default rather than the first row, and
+        // the default is still visible here.
+        assert_eq!(View::shown(&features, None), View::DEFAULT);
     }
 
     /// **Every tool is an ordinary tool here**, with no exception for the one
@@ -956,8 +1002,8 @@ mod tests {
     /// end rather than at any one function: the order the user dragged, the two
     /// tools they switched off, and the tool that was open all come back
     /// exactly. The Input method — a tool this file has never heard of — comes
-    /// back *beside its default neighbour* (after Database, which it follows in
-    /// `View::ALL`) and enabled, which is `Features::resolve`'s rule and not
+    /// back *beside its default neighbour* (after Encoder/Decoder, which it
+    /// follows in `View::ALL`) and enabled, which is `Features::resolve`'s rule and not
     /// something this file may quietly change.
     #[test]
     fn a_realistic_stored_session_restores_exactly() {
@@ -969,21 +1015,22 @@ mod tests {
 
         let features = Features::resolve(workspace.tools.as_deref(), &View::codes());
 
-        let mut expected: Vec<(&str, bool)> =
-            vec![("docker", true), ("database", true), ("mermaid", true)];
+        let mut expected: Vec<(&str, bool)> = vec![
+            ("docker", true),
+            ("database", true),
+            ("diagram", true),
+            ("mermaid", true),
+            ("json-formatter", true),
+            ("api-explorer", false),
+            ("encoder-decoder", true),
+        ];
         if INPUT_METHOD_HOST {
             // Beside its default neighbour, not at an absolute index: the list
             // it is joining is the user's order, and an absolute index means
             // nothing.
             expected.push(("input-method", true));
         }
-        expected.push(("diagram", true));
-        expected.extend([
-            ("json-formatter", true),
-            ("api-explorer", false),
-            ("encoder-decoder", true),
-            ("cleaner", false),
-        ]);
+        expected.push(("cleaner", false));
 
         let restored: Vec<(&str, bool)> = features
             .all()
@@ -1000,11 +1047,17 @@ mod tests {
 
         // …and the sidebar draws the four they left on, in their order.
         let visible: Vec<View> = features.visible().filter_map(View::lookup).collect();
-        let mut wanted = vec![View::Docker, View::Database, View::Mermaid];
+        let mut wanted = vec![
+            View::Docker,
+            View::Database,
+            View::Diagram,
+            View::Mermaid,
+            View::JsonFormatter,
+            View::EncoderDecoder,
+        ];
         if INPUT_METHOD_HOST {
             wanted.push(View::InputMethod);
         }
-        wanted.extend([View::Diagram, View::JsonFormatter, View::EncoderDecoder]);
         assert_eq!(visible, wanted);
     }
 
@@ -1041,17 +1094,11 @@ mod tests {
         let document = parse_document(REORDERED).expect("a version-3 session parses");
         let features = Features::resolve(document.workspace.tools.as_deref(), &View::codes());
 
-        let mut expected = vec!["api-explorer", "database", "mermaid"];
+        let mut expected = vec!["api-explorer", "database", "diagram", "mermaid"];
         if INPUT_METHOD_HOST {
             expected.push("input-method");
         }
-        expected.extend([
-            "diagram",
-            "json-formatter",
-            "docker",
-            "encoder-decoder",
-            "cleaner",
-        ]);
+        expected.extend(["json-formatter", "docker", "encoder-decoder", "cleaner"]);
 
         let restored: Vec<&str> = features.all().iter().map(|entry| entry.code).collect();
         assert_eq!(restored, expected);

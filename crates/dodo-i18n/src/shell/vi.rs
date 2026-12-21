@@ -89,5 +89,18 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::StartWithOsStatusUnknown => {
                 "Không có trạng thái".into()
             }
+        Text::GroupInfraData => "Hạ tầng & Dữ liệu".into(),
+        Text::GroupVisual => "Trực quan".into(),
+        Text::GroupUtilities => "Tiện ích".into(),
+        Text::OmnibarPlaceholder => "Chuyển công cụ hoặc dán JSON, JWT, cURL, DB URI…".into(),
+        Text::ExpandSidebar => "Mở rộng thanh bên".into(),
+        Text::CollapseSidebar => "Thu gọn thanh bên".into(),
+        Text::SwitchToLightTheme => "Chuyển sang giao diện sáng".into(),
+        Text::SwitchToDarkTheme => "Chuyển sang giao diện tối".into(),
+        Text::SwitchInputLanguage => "Đổi ngôn ngữ gõ".into(),
+        Text::ImeEnglish => "EN".into(),
+        Text::ImeVietnameseTelex => "VI · Telex".into(),
+        Text::ImeVietnameseVni => "VI · VNI".into(),
+        Text::ImeJapanese => "JA".into(),
     }
 }

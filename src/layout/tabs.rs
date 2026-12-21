@@ -121,20 +121,34 @@ impl Layout {
         .detach_and_log_err(cx);
     }
 
+    /// One rail row: its button, plus what rides inside it so that the rail's
+    /// scroll element keeps one child per tool (`rail_gap` indexes into it) —
+    /// a `header` above the button (the hairline and block name where the group
+    /// changes) and the active `marker` beside it.
     pub(super) fn draggable_row(
         &self,
         button: Button,
         view: View,
         index: usize,
+        header: Option<impl IntoElement>,
+        marker: Option<impl IntoElement>,
         cx: &Context<Self>,
     ) -> Div {
-        let marker = self.drag.and_then(|drag| drag.gap);
-        let above = marker == Some(index);
-        let below = marker == Some(index + 1) && self.visible_tools().nth(index + 1).is_none();
+        let gap = self.drag.and_then(|drag| drag.gap);
+        let above = gap == Some(index);
+        let below = gap == Some(index + 1) && self.visible_tools().nth(index + 1).is_none();
         div()
             .relative()
+            .w_full()
             .flex_shrink_0()
-            .child(draggable(button, view, cx.entity()))
+            .children(header)
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .child(draggable(button, view, cx.entity()))
+                    .children(marker),
+            )
             .when(above || below, |row| {
                 row.child(
                     div()
@@ -295,9 +309,6 @@ pub(super) fn drag_events(root: Div, layout: Entity<Layout>) -> Div {
 
 impl Layout {
     fn rail_gap(&self, position: Point<Pixels>, window: &Window, cx: &mut App) -> Option<usize> {
-        if self.sidebar_hidden {
-            return None;
-        }
         let main = self.main?;
         let local = if main == window.window_handle() {
             position

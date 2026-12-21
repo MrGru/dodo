@@ -56,4 +56,17 @@ samples! {
     plain StartWithOsDescription;
     plain StartWithOsChecking;
     plain StartWithOsStatusUnknown;
+    plain GroupInfraData;
+    plain GroupVisual;
+    plain GroupUtilities;
+    plain OmnibarPlaceholder;
+    plain ExpandSidebar;
+    plain CollapseSidebar;
+    plain SwitchToLightTheme;
+    plain SwitchToDarkTheme;
+    plain SwitchInputLanguage;
+    term ImeEnglish;
+    term ImeVietnameseTelex;
+    term ImeVietnameseVni;
+    term ImeJapanese;
 }

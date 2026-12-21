@@ -85,5 +85,18 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
             }
         Text::StartWithOsChecking => "Checking status…".into(),
         Text::StartWithOsStatusUnknown => "Status unavailable".into(),
+        Text::GroupInfraData => "Infra & Data".into(),
+        Text::GroupVisual => "Visual".into(),
+        Text::GroupUtilities => "Utilities".into(),
+        Text::OmnibarPlaceholder => "Jump to tool or paste JSON, JWT, cURL, DB URI…".into(),
+        Text::ExpandSidebar => "Expand sidebar".into(),
+        Text::CollapseSidebar => "Collapse sidebar".into(),
+        Text::SwitchToLightTheme => "Switch to the light theme".into(),
+        Text::SwitchToDarkTheme => "Switch to the dark theme".into(),
+        Text::SwitchInputLanguage => "Switch input language".into(),
+        Text::ImeEnglish => "EN".into(),
+        Text::ImeVietnameseTelex => "VI · Telex".into(),
+        Text::ImeVietnameseVni => "VI · VNI".into(),
+        Text::ImeJapanese => "JA".into(),
     }
 }
