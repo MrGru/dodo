@@ -207,14 +207,20 @@ impl MySqlDriver {
         prefix: &str,
         kind: NodeKind,
     ) -> Result<Vec<CatalogNode>, DbError> {
-        let sql = "SELECT TABLE_NAME FROM information_schema.TABLES \
+        // `TABLE_ROWS` is the storage engine's estimate (InnoDB samples it;
+        // NULL for a view) — the tree's trailing count, read for free rather
+        // than one `COUNT(*)` per table. A zero is "no estimate", not "empty":
+        // InnoDB reports 0 until its statistics have been gathered.
+        let sql = "SELECT TABLE_NAME, TABLE_ROWS FROM information_schema.TABLES \
                    WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = ? ORDER BY TABLE_NAME";
-        let names: Vec<String> = self.with_connection(|conn| {
-            conn.exec_map(sql, (&self.database, table_type), |name: String| name)
-        })?;
-        Ok(names
+        let rows: Vec<(String, Option<u64>)> = self
+            .with_connection(|conn| conn.exec_map(sql, (&self.database, table_type), |row| row))?;
+        Ok(rows
             .into_iter()
-            .map(|name| CatalogNode::branch(id::relation(prefix, &name), kind, name))
+            .map(|(name, estimate)| {
+                CatalogNode::branch(id::relation(prefix, &name), kind, name)
+                    .with_estimated_rows(estimate.filter(|rows| *rows > 0))
+            })
             .collect())
     }
 

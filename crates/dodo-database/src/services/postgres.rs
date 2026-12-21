@@ -287,13 +287,20 @@ const SCHEMAS: &str = "SELECT nspname FROM pg_catalog.pg_namespace \
 
 /// Ordinary and partitioned tables. Sequences, indexes and TOAST tables are
 /// other `relkind`s and are not tables.
-const TABLES: &str = "SELECT c.relname FROM pg_catalog.pg_class c \
+///
+/// The second column is the planner's row estimate for the tree's trailing
+/// count: `reltuples` is free to read and a `COUNT(*)` per table is not. It is
+/// `-1` (PostgreSQL 14+) or `0` until the table has been vacuumed or analyzed,
+/// so anything not positive is *no estimate* rather than "empty".
+const TABLES: &str = "SELECT c.relname, \
+     CASE WHEN c.reltuples > 0 THEN c.reltuples::bigint END FROM pg_catalog.pg_class c \
      JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
      WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') ORDER BY c.relname";
 
 /// Views and materialized views together: both are things you select from, and
 /// the design report defers giving materialized views a node type of their own.
-const VIEWS: &str = "SELECT c.relname FROM pg_catalog.pg_class c \
+const VIEWS: &str = "SELECT c.relname, \
+     CASE WHEN c.reltuples > 0 THEN c.reltuples::bigint END FROM pg_catalog.pg_class c \
      JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
      WHERE n.nspname = $1 AND c.relkind IN ('v', 'm') ORDER BY c.relname";
 
@@ -483,7 +490,10 @@ impl PostgresDriver {
             .iter()
             .map(|row| {
                 let name: String = row.get(0);
+                // A plain view has no statistics; a materialized view does.
+                let rows: Option<i64> = row.get(1);
                 CatalogNode::branch(id::relation(prefix, schema, &name), kind, name)
+                    .with_estimated_rows(rows.and_then(|rows| u64::try_from(rows).ok()))
             })
             .collect())
     }

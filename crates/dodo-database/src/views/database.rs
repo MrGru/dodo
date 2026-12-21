@@ -98,7 +98,7 @@ use crate::views::history;
 use crate::views::result_grid::ResultDelegate;
 use crate::views::row_editor::{self, Action as RowEditorAction, Draft as RowEditorDraft};
 use crate::views::{saved_queries, saved_query_form};
-use crate::{DatabaseCopyCell, DatabaseCopyRow, KEY_CONTEXT};
+use crate::{DatabaseCopyCell, DatabaseCopyRow, DatabaseExecute, KEY_CONTEXT};
 
 /// The left panel's default width, and the range the divider allows.
 const PANEL_WIDTH: Pixels = px(280.);
@@ -711,6 +711,37 @@ impl DatabaseView {
     /// Selecting no longer touches the tree, and that is the point of one tree
     /// with several roots: every connection's objects stay loaded and open
     /// while the user reads one of them and runs a statement against another.
+    /// The shell status bar's Database line: the selected connection's engine
+    /// and name, then the active tab's last run time — or, while it is not
+    /// connected, its status in words. `None` with no connection selected,
+    /// which leaves the shell's own default in place. Cheap: reads of state the
+    /// page already holds.
+    pub fn status_detail(&self, cx: &App) -> Option<SharedString> {
+        let profile = self.connections.selected()?;
+        let status = self.connections.status(profile.id);
+        let tail = if status.is_connected() {
+            match self.tabs.active().map(|tab| &tab.query) {
+                Some(QueryState::Done(outcome)) => {
+                    Some(SharedString::from(query::format_elapsed(outcome.elapsed)))
+                }
+                _ => None,
+            }
+        } else {
+            Some(t(status.label(), cx))
+        };
+        // The engine is a product name and the connection's name is the
+        // user's: neither is translated, and the separator carries no language.
+        let head = format!(
+            "{} · {}",
+            profile.engine.display_name(),
+            profile.display_name()
+        );
+        Some(match tail {
+            Some(tail) => format!("{head} · {tail}").into(),
+            None => head.into(),
+        })
+    }
+
     pub(super) fn select(&mut self, id: u64, cx: &mut Context<Self>) {
         if self.connections.selected_id() == Some(id) {
             return;
@@ -1946,6 +1977,15 @@ impl DatabaseView {
         }
     }
 
+    /// The Execute chord. Only while the editor is the pane on screen: with an
+    /// object's detail open the editor is not visible, and running a statement
+    /// nobody can see is not what the chord should do there.
+    fn execute_action(&mut self, _: &DatabaseExecute, _: &mut Window, cx: &mut Context<Self>) {
+        if self.detail.is_none() {
+            self.execute(cx);
+        }
+    }
+
     fn copy_cell(&mut self, _: &DatabaseCopyCell, _: &mut Window, cx: &mut Context<Self>) {
         let text = {
             let table = self.table.read(cx);
@@ -2241,14 +2281,21 @@ fn same_target(a: &ConnectionProfile, b: &ConnectionProfile) -> bool {
     }
 }
 
-fn connection_look(id: u64, connections: &ConnectionsState, cx: &App) -> ConnectionLook {
-    let status = connections.status(id);
-    let dot = match status {
+/// A connection's status colour — its dot, and the word beside it on the root
+/// row. Shared by the tree and the connection picker so the two cannot
+/// disagree about what green means.
+pub(super) fn status_color(status: &Status, cx: &App) -> Hsla {
+    match status {
         Status::Connected => cx.theme().success,
         Status::Connecting => cx.theme().warning,
         Status::Error(_) => cx.theme().danger,
         Status::Disconnected => cx.theme().muted_foreground,
-    };
+    }
+}
+
+fn connection_look(id: u64, connections: &ConnectionsState, cx: &App) -> ConnectionLook {
+    let status = connections.status(id);
+    let dot = status_color(status, cx);
     let profile = connections.find(id);
 
     ConnectionLook {
@@ -2292,10 +2339,12 @@ impl Render for DatabaseView {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::copy_cell))
             .on_action(cx.listener(Self::copy_row))
+            .on_action(cx.listener(Self::execute_action))
             .rounded(cx.theme().radius)
             .border_1()
             .border_color(cx.theme().border)
             .overflow_hidden()
+            .bg(cx.theme().background)
             .child(
                 h_resizable("db-split")
                     .with_state(&self.outer_split)

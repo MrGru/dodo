@@ -43,6 +43,19 @@
 //! once at one font size: dodo's Settings dialog offers 14, 16 and 18 px, and
 //! the invariant has to hold at all three.
 //!
+//! # Numbers are set as a tabular column
+//!
+//! An integer or a float is drawn in the monospace face and right-aligned, so
+//! the digits of one column line up place by place down the page — the
+//! redesign's tabular grid. Everything else, text and timestamps included,
+//! stays left-aligned in the body face: PostgreSQL's `numeric` arrives as text
+//! on purpose (see `services/postgres.rs`) and is left there rather than
+//! re-parsed to decide its alignment.
+//!
+//! The header's column name is **not** upper-cased the way the redesign's
+//! captions are: a column name is an identifier the server gave us, and in SQL
+//! `"Id"` and `"ID"` are different columns.
+//!
 //! Long values are **truncated and the grid scrolls**; a column never grows to
 //! fit its widest cell. That is the `COLUMN_WIDTH` below plus the widget's own
 //! horizontal scrolling, and it is why one full-width UUID cannot push the rest
@@ -95,8 +108,8 @@ const BODY_LINE_RATIO: f32 = std::f32::consts::GOLDEN_RATIO;
 const CELL_PADDING: Edges<Pixels> = Edges {
     top: px(0.),
     bottom: px(0.),
-    left: px(8.),
-    right: px(8.),
+    left: px(12.),
+    right: px(12.),
 };
 
 /// The height of one row, header included, for a given base text size.
@@ -215,6 +228,7 @@ impl TableDelegate for ResultDelegate {
                     .line_height(relative(HEADER_LINE_RATIO))
                     .font_semibold()
                     .truncate()
+                    .text_color(cx.theme().muted_foreground)
                     .child(SharedString::from(column.name.clone())),
             )
             .child(
@@ -222,7 +236,7 @@ impl TableDelegate for ResultDelegate {
                     .text_size(rems(TYPE_REMS))
                     .line_height(relative(HEADER_LINE_RATIO))
                     .truncate()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_color(cx.theme().muted_foreground.opacity(0.7))
                     .child(SharedString::from(type_name)),
             )
             .into_any_element()
@@ -273,6 +287,18 @@ impl TableDelegate for ResultDelegate {
             // Truncated, never wrapped and never widening: a full-width UUID
             // scrolls with the grid rather than pushing the columns beside it
             // off the window.
+            // A number is a tabular column: monospaced and right-aligned, so
+            // its digits line up down the page (see this module's doc).
+            Some(value @ (Value::Int(_) | Value::Float(_))) => cell
+                .justify_end()
+                .font_family(cx.theme().mono_font_family.clone())
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(SharedString::from(value.display())),
+                )
+                .into_any_element(),
             Some(value) => cell
                 .child(
                     div()

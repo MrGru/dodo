@@ -21,6 +21,20 @@
 //!   masked. Its rows come from
 //!   [`ConnectionProfile::details`](crate::models::connection::ConnectionProfile::details),
 //!   which has no way to produce one and a test that says so.
+//!
+//! # The connection picker sits above the tree, and does not replace it
+//!
+//! The redesign draws a connection picker over a schema tree. The tree stays a
+//! forest — every connection a root, all of them browsable at once, the shape
+//! the captain asked for in round 1 — and the picker is the *selection*: which
+//! connection the editor runs against, said in one place that does not scroll
+//! away with the tree. Choosing one there is exactly clicking its root row
+//! ([`DatabaseView::select`]); neither connects as a side effect.
+//!
+//! A table's trailing number is the server's **row estimate**, never a
+//! `COUNT(*)`; [`estimated_rows`](crate::models::catalog::estimated_rows) says
+//! why and how it is marked. It is drawn like every other dimmed detail —
+//! right-aligned in the monospace face, the way the redesign sets data.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -28,7 +42,7 @@ use std::rc::Rc;
 use gpui_kit::component::IconNamed as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{TreeEntry, tree};
 use gpui_kit::component::{
@@ -43,16 +57,24 @@ use gpui_kit::{
 use crate::app_icon::AppIcon;
 use crate::components::notice::{Tone, notice};
 use crate::components::states::empty_state;
-use crate::i18n::{database, db_catalog, db_connection, t};
+use crate::i18n::{database, db_catalog, db_connection, db_query, t};
 use crate::models::engine::Engine;
 use crate::state::tree::RowRef;
 use crate::views::database::{
-    ConnectionLook, DatabaseView, RowLook, TREE_INDENT, TREE_PADDING, row_looks,
+    ConnectionLook, DatabaseView, RowLook, TREE_INDENT, TREE_PADDING, row_looks, status_color,
 };
 
 /// The width of the disclosure column. Wide enough for the chevron, and every
 /// row reserves it so a leaf's label lines up with a folder's.
 const ARROW_WIDTH: gpui_kit::Pixels = px(14.);
+
+/// The panel header's height — the redesign's 40px pane header, the same one
+/// the query side's tab row uses, so the two rules line up across the divider.
+pub(super) const PANE_HEADER_HEIGHT: gpui_kit::Pixels = px(40.);
+
+/// The text size the redesign sets data in: tree details, counts, the
+/// engine beside the picker's connection.
+pub(super) const DATA_TEXT: gpui_kit::Pixels = px(10.5);
 
 impl DatabaseView {
     /// The whole left panel: a header with the two actions that are not
@@ -64,6 +86,7 @@ impl DatabaseView {
         v_flex()
             .size_full()
             .min_w_0()
+            .bg(cx.theme().sidebar)
             .child(self.render_header(cx))
             .when_some(store_error, |this, error| {
                 this.child(
@@ -81,12 +104,14 @@ impl DatabaseView {
                         .child(notice(Tone::Danger, t(error, cx), cx)),
                 )
             })
+            .when(!self.connections.is_empty(), |this| {
+                this.child(self.render_picker(cx))
+            })
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
+                    .pb_2()
                     .child(if self.connections.is_empty() {
                         self.render_no_connections(cx)
                     } else {
@@ -99,16 +124,19 @@ impl DatabaseView {
     fn render_header(&self, cx: &mut gpui_kit::Context<Self>) -> AnyElement {
         h_flex()
             .w_full()
-            .px_2()
-            .py_1p5()
+            .h(PANE_HEADER_HEIGHT)
+            .flex_shrink_0()
+            .px_3()
             .gap_2()
             .items_center()
             .justify_between()
+            .border_b_1()
+            .border_color(cx.theme().border)
             .child(
                 div()
                     .text_xs()
-                    .font_medium()
-                    .text_color(cx.theme().muted_foreground)
+                    .font_semibold()
+                    .truncate()
                     .child(t(database::Text::Connections, cx)),
             )
             .child(
@@ -152,6 +180,107 @@ impl DatabaseView {
             .into_any_element()
     }
 
+    /// The connection picker: the selected connection — its status dot, its
+    /// name and its engine — on a field-like trigger, and a menu of every saved
+    /// connection to choose another. See the module doc for why it selects and
+    /// does not connect.
+    fn render_picker(&self, cx: &mut gpui_kit::Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let mono = theme.mono_font_family.clone();
+
+        let trigger = match self.connections.selected() {
+            Some(profile) => h_flex()
+                .w_full()
+                .min_w_0()
+                .gap_2()
+                .child(
+                    div()
+                        .size(px(6.))
+                        .rounded_full()
+                        .flex_shrink_0()
+                        .bg(status_color(self.connections.status(profile.id), cx)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_left()
+                        .truncate()
+                        .font_medium()
+                        .child(SharedString::from(profile.display_name())),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .font_family(mono)
+                        .text_size(DATA_TEXT)
+                        .text_color(muted)
+                        .child(profile.engine.display_name()),
+                ),
+            None => h_flex().w_full().min_w_0().child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_left()
+                    .truncate()
+                    .text_color(muted)
+                    .child(t(db_query::Text::SelectConnection, cx)),
+            ),
+        }
+        .child(Icon::new(AppIcon::ChevronDown).xsmall().text_color(muted));
+
+        // Owned, because the menu builder is `'static` and runs after this
+        // frame. The label is the connection's own name and its engine — both
+        // data, neither translated.
+        let entries: Vec<(u64, SharedString, bool)> = self
+            .connections
+            .profiles()
+            .iter()
+            .map(|profile| {
+                (
+                    profile.id,
+                    SharedString::from(format!(
+                        "{} · {}",
+                        profile.display_name(),
+                        profile.engine.display_name()
+                    )),
+                    self.connections.selected_id() == Some(profile.id),
+                )
+            })
+            .collect();
+        let view = cx.entity();
+
+        div()
+            .w_full()
+            .flex_shrink_0()
+            .p_2()
+            .child(
+                Button::new("db-connection-picker")
+                    .w_full()
+                    .small()
+                    .outline()
+                    .px_2()
+                    .bg(theme.background)
+                    .tooltip(t(db_query::Text::SelectConnection, cx))
+                    .child(trigger)
+                    .dropdown_menu(move |menu, _, _| {
+                        entries.iter().fold(menu, |menu, (id, label, checked)| {
+                            let id = *id;
+                            let view = view.clone();
+                            menu.item(
+                                PopupMenuItem::new(label.clone())
+                                    .checked(*checked)
+                                    .on_click(move |_, _, cx| {
+                                        view.update(cx, |this, cx| this.select(id, cx));
+                                    }),
+                            )
+                        })
+                    }),
+            )
+            .into_any_element()
+    }
+
     fn render_no_connections(&self, cx: &mut gpui_kit::Context<Self>) -> AnyElement {
         // Nothing at all until the file has been read: a "no connections yet"
         // panel that flashes on every launch reads as data loss.
@@ -187,6 +316,7 @@ impl DatabaseView {
         let looks = Rc::new(looks);
 
         let muted = cx.theme().muted_foreground;
+        let mono = cx.theme().mono_font_family.clone();
         // The row the Execute button will run against. With several roots in
         // one tree this is the only thing on screen that says which, so it is
         // marked rather than merely bolded.
@@ -233,6 +363,7 @@ impl DatabaseView {
                             detail.clone(),
                             *is_muted,
                             muted,
+                            mono.clone(),
                         ));
                         match (open.clone(), RowRef::parse(&item.id)) {
                             (Some(target), Some(reference)) => {
@@ -259,6 +390,7 @@ impl DatabaseView {
                         None,
                         false,
                         muted,
+                        mono.clone(),
                     )),
                 }
             }
@@ -379,6 +511,7 @@ fn object_row(
     detail: Option<SharedString>,
     is_muted: bool,
     muted: gpui_kit::Hsla,
+    mono: SharedString,
 ) -> AnyElement {
     h_flex()
         .w_full()
@@ -396,14 +529,17 @@ fn object_row(
                 .when(is_muted, |this| this.text_color(muted))
                 .child(label),
         )
-        // The dimmed trailing text — a column's type, an index's uniqueness.
+        // The dimmed trailing text — a table's row estimate, a column's type,
+        // an index's uniqueness — set as data: right-aligned, monospaced.
         // `min_w_0` so it truncates instead of widening the panel.
         .when_some(detail, |this, detail| {
             this.child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_xs()
+                    .text_right()
+                    .font_family(mono)
+                    .text_size(DATA_TEXT)
                     .truncate()
                     .text_color(muted)
                     .child(detail),

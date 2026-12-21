@@ -55,8 +55,9 @@
 //! **The status bar** shows the active tool and its block, and the build's
 //! version. A tool that publishes its own live figures replaces the block with
 //! them (`tool_status`); the API Explorer does — its environment and last
-//! response — and so does Docker — its engine and running/stopped counts. The
-//! others arrive with their own screens.
+//! response — and so does Docker — its engine and running/stopped counts — and
+//! the Database Explorer — its connection and last run time. The others arrive
+//! with their own screens.
 
 mod spotlight;
 mod tabs;
@@ -1138,6 +1139,7 @@ impl Layout {
         match view {
             View::ApiExplorer => self.panes.api_explorer.read(cx).status_detail(cx),
             View::Docker => self.panes.docker.read(cx).status_detail(cx),
+            View::Database => self.panes.database.read(cx).status_detail(cx),
             _ => None,
         }
     }

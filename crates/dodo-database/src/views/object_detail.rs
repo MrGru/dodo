@@ -23,6 +23,7 @@ use crate::i18n::{db_catalog, t};
 use crate::models::catalog::NodeKind;
 use crate::models::detail::{DdlSource, DetailNotice, DetailTab};
 use crate::state::detail::DetailLoad;
+use crate::views::connections_panel::PANE_HEADER_HEIGHT;
 use crate::views::database::DatabaseView;
 use crate::views::result_grid;
 
@@ -41,7 +42,7 @@ impl DatabaseView {
 
         let tab_elements = tabs
             .iter()
-            .map(|tab| Tab::new().px_2().label(t(tab.label(), cx)))
+            .map(|tab| Tab::new().label(t(tab.label(), cx)))
             .collect::<Vec<_>>();
         let body = self.render_detail_body(active, &load, ddl_source, cx);
         let show_edit_toolbar = active == DetailTab::Data && matches!(load, DetailLoad::Grid(_));
@@ -61,10 +62,12 @@ impl DatabaseView {
                 h_flex()
                     .w_full()
                     .min_w_0()
+                    .h(PANE_HEADER_HEIGHT)
+                    .flex_shrink_0()
                     .items_center()
                     .gap_2()
-                    .px_2()
-                    .py_1p5()
+                    .px_3()
+                    .bg(cx.theme().sidebar)
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .child(
@@ -78,7 +81,9 @@ impl DatabaseView {
                         div()
                             .flex_1()
                             .min_w_0()
+                            .text_sm()
                             .font_semibold()
+                            .font_family(cx.theme().mono_font_family.clone())
                             .truncate()
                             .child(name),
                     )
@@ -93,6 +98,8 @@ impl DatabaseView {
             )
             .child(
                 TabBar::new("db-detail-tabs")
+                    .underline()
+                    .px_3()
                     .selected_index(active_index)
                     .children(tab_elements)
                     .on_click(
@@ -104,22 +111,24 @@ impl DatabaseView {
             .children(show_edit_toolbar.then(|| {
                 h_flex()
                     .w_full()
+                    .min_w_0()
+                    .flex_wrap()
                     .justify_end()
-                    .px_2()
-                    .py_1p5()
-                    .border_t_1()
+                    .px_3()
+                    .py_1()
+                    .border_b_1()
                     .border_color(cx.theme().border)
                     .child(self.render_edit_toolbar(cx))
             }))
             .children(read_only_notice.map(|message| {
                 div()
                     .w_full()
-                    .px_2()
-                    .pb_1p5()
+                    .px_3()
+                    .py_1p5()
                     .child(notice(Tone::Info, t(message, cx), cx))
             }))
             .children(edit_notice.map(|(message, success)| {
-                div().w_full().px_2().pb_1p5().child(notice(
+                div().w_full().px_3().py_1p5().child(notice(
                     if success {
                         Tone::Success
                     } else {
@@ -129,15 +138,8 @@ impl DatabaseView {
                     cx,
                 ))
             }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .child(body),
-            )
+            // No rule above the body: the underline tab bar draws its own.
+            .child(div().flex_1().min_h_0().min_w_0().child(body))
             .children(self.render_detail_pager(active, &load, cx))
             .into_any_element()
     }

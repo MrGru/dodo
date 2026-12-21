@@ -212,12 +212,31 @@ pub(crate) fn local_container_source() -> Option<LocalContainerSource> {
     LOCAL_CONTAINERS.get().copied()
 }
 
-actions!(database, [DatabaseCopyCell, DatabaseCopyRow]);
+actions!(
+    database,
+    [DatabaseCopyCell, DatabaseCopyRow, DatabaseExecute]
+);
+
+/// The Execute chord the button names: the platform's own one of the two bound
+/// below. A value chosen by `cfg!`, so both answers compile everywhere.
+pub(crate) const EXECUTE_SHORTCUT: &str = if cfg!(target_os = "macos") {
+    "cmd-enter"
+} else {
+    "ctrl-enter"
+};
 
 /// Registers result-grid copy shortcuts after `gpui_kit::component::init`, so these
 /// bindings win the tie with the component library's own contexts.
+///
+/// Execute is bound on the whole page, so it fires from the grid and the tree
+/// as well as from the editor. Inside the editor the library's own deeper
+/// binding takes the chord first — `cmd-enter` is its secondary `Enter` — and
+/// that handler inserts no newline and **propagates**, which is what lets this
+/// shallower binding run next.
 pub fn init(cx: &mut App) {
     cx.bind_keys([
+        KeyBinding::new("cmd-enter", DatabaseExecute, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-enter", DatabaseExecute, Some(KEY_CONTEXT)),
         KeyBinding::new(
             "cmd-c",
             DatabaseCopyCell,

@@ -166,11 +166,59 @@ impl CatalogNode {
         self.detail = (!detail.is_empty()).then_some(detail);
         self
     }
+
+    /// A table's trailing row count, from the server's own statistics.
+    /// `None` — no estimate — leaves the row without one rather than
+    /// claiming zero.
+    pub fn with_estimated_rows(self, rows: Option<u64>) -> Self {
+        match rows {
+            Some(rows) => self.with_detail(estimated_rows(rows)),
+            None => self,
+        }
+    }
+}
+
+/// A row-count **estimate** as the tree shows it: `~318`, `~4820`, `~12.4k`,
+/// `~1.2M`.
+///
+/// The numbers come from planner statistics (`pg_class.reltuples`,
+/// `information_schema.TABLES.TABLE_ROWS`), never from a `COUNT(*)` — one
+/// full scan per table to label a tree is not a price a browser may charge —
+/// so the `~` is what keeps the row honest. No thousands separator, because
+/// which one is a locale's choice and this text is data, never translated;
+/// `k` and `M` read the same in every language dodo ships.
+pub fn estimated_rows(rows: u64) -> String {
+    const K: u64 = 1_000;
+    const M: u64 = 1_000_000;
+    match rows {
+        0..10_000 => format!("~{rows}"),
+        10_000..M => format!("~{:.1}k", rows as f64 / K as f64),
+        _ => format!("~{:.1}M", rows as f64 / M as f64),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CatalogNode, GroupLabel, NodeId, NodeKind, NodeLabel};
+    use super::{CatalogNode, GroupLabel, NodeId, NodeKind, NodeLabel, estimated_rows};
+
+    #[test]
+    fn an_estimate_is_marked_approximate_and_compact() {
+        assert_eq!(estimated_rows(0), "~0");
+        assert_eq!(estimated_rows(318), "~318");
+        assert_eq!(estimated_rows(9_999), "~9999");
+        assert_eq!(estimated_rows(12_400), "~12.4k");
+        assert_eq!(estimated_rows(98_149), "~98.1k");
+        assert_eq!(estimated_rows(1_234_567), "~1.2M");
+    }
+
+    #[test]
+    fn no_estimate_is_no_detail_rather_than_zero() {
+        let table = CatalogNode::branch("t", NodeKind::Table, "users").with_estimated_rows(None);
+        assert_eq!(table.detail, None);
+        let counted =
+            CatalogNode::branch("t", NodeKind::Table, "users").with_estimated_rows(Some(4_820));
+        assert_eq!(counted.detail.as_deref(), Some("~4820"));
+    }
     use crate::i18n::Language;
 
     #[test]
