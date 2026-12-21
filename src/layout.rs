@@ -56,8 +56,8 @@
 //! version. A tool that publishes its own live figures replaces the block with
 //! them (`tool_status`); the API Explorer does — its environment and last
 //! response — and so does Docker — its engine and running/stopped counts — and
-//! the Database Explorer — its connection and last run time — and the Diagram —
-//! its element count and zoom. The others arrive with their own screens.
+//! the Database Explorer — its connection and last run time — the Diagram —
+//! its element count and zoom — and Mermaid — the tab and its last render. The others arrive with their own screens.
 //!
 //! Every tool sits inside the pane's `p_4` gutter except the Diagram, whose
 //! dot-grid canvas runs edge to edge with its controls floating over it.
@@ -1145,6 +1145,7 @@ impl Layout {
             View::Docker => self.panes.docker.read(cx).status_detail(cx),
             View::Database => self.panes.database.read(cx).status_detail(cx),
             View::Diagram => Some(self.panes.diagram.read(cx).status_detail(cx)),
+            View::Mermaid => self.panes.mermaid.read(cx).status_detail(cx),
             _ => None,
         }
     }

@@ -9,12 +9,16 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::UntitledTab(number) => format!("Untitled {number}").into(),
         Text::NewTabTooltip => "New tab".into(),
         Text::CloseTabTooltip => "Close tab".into(),
-        Text::ModeEditor => "Editor".into(),
+        Text::ModeEditor => "Code".into(),
         Text::ModeSplit => "Split".into(),
         Text::ModePreview => "Preview".into(),
         Text::EditorPlaceholder => "Type Mermaid source here.".into(),
         Text::Rendering => "Rendering…".into(),
         Text::RenderError { detail } => format!("Mermaid syntax error: {detail}").into(),
+        Text::StatusRendered { micros } => {
+            format!("Rendered in {}", super::duration(micros)).into()
+        }
+        Text::StatusFailed => "Syntax error".into(),
         Text::EmptyPreviewHint => "Type Mermaid source to see a preview.".into(),
         Text::ZoomOutLabel => "−".into(),
         Text::ZoomInLabel => "+".into(),

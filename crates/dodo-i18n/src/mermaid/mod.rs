@@ -42,6 +42,14 @@ pub enum Text {
     },
     EmptyPreviewHint,
 
+    // The shell's status bar, after `Mermaid · <tab title> ·`: how the last
+    // render of the active tab went. The duration is the renderer's own
+    // parse + layout + render time, never the debounce.
+    StatusRendered {
+        micros: u64,
+    },
+    StatusFailed,
+
     // The zoom cluster floating in the preview's bottom-right corner
     // (workspace plan phase 4). `ZoomOutLabel` and `ZoomInLabel` are the
     // glyphs on the two step buttons; both languages draw the same symbol.
@@ -123,4 +131,23 @@ pub enum Text {
     /// `pie_*` groups follow the preset. Stated in the panel so their absence
     /// reads as a decision rather than an omission.
     ThemeDiagramSpecificNote,
+}
+
+/// A render time as the status bar shows it: microseconds while it is under a
+/// millisecond — the common case, a render here is usually sub-millisecond —
+/// and whole milliseconds after. Unit symbols, so the same in every language.
+fn duration(micros: u64) -> String {
+    if micros < 1_000 {
+        format!("{micros} µs")
+    } else {
+        format!("{} ms", micros / 1_000)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_duration_switches_to_milliseconds_at_one() {
+    assert_eq!(duration(999), "999 µs");
+    assert_eq!(duration(1_000), "1 ms");
+    assert_eq!(duration(8_400), "8 ms");
 }

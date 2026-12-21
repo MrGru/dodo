@@ -35,8 +35,7 @@ impl WorkspaceMode {
         WorkspaceMode::Preview,
     ];
 
-    /// The mode's name — the toggle's tooltip since it went to icons, and its
-    /// accessible label.
+    /// The mode's name, drawn on its segment of the mode toggle.
     pub(crate) fn label(self) -> mermaid::Text {
         match self {
             WorkspaceMode::Editor => mermaid::Text::ModeEditor,

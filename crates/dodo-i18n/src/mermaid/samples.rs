@@ -18,6 +18,8 @@ samples! {
     plain Rendering;
     with RenderError { detail: DETAIL.into() } [DETAIL];
     plain EmptyPreviewHint;
+    with StatusRendered { micros: 777 } ["777 µs"];
+    plain StatusFailed;
     term ZoomOutLabel;
     term ZoomInLabel;
     plain FitLabel;

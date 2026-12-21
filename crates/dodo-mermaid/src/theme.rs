@@ -89,6 +89,20 @@
 //!
 //! Going back is [`TabTheme::follow_appearance`], which the preset picker
 //! offers as its first entry.
+//!
+//! # Drawn on dodo's own ground
+//!
+//! Following the appearance means the appearance's preset **on the preview
+//! pane's own background**, not on the preset's page colour. The renderer
+//! paints its `background` as an opaque rectangle under the whole diagram,
+//! and `Theme::dark()`'s is `#333333` — a warm grey slab in the middle of a
+//! cool-toned dark theme, which is the clash this rule exists to remove.
+//! [`TabTheme::resolve`] substitutes the ground the view passes it, and
+//! [`ThemeDefaults::on_ground`] makes the panel show the same value. An
+//! opaque ground rather than `none`, because the renderer also fills a
+//! state's end marker and an ER table body with `background`, and because a
+//! copied SVG should carry the page it was drawn on. A tab pinned to a preset
+//! keeps the preset's own page: that is the look its user chose.
 
 use std::collections::BTreeMap;
 
@@ -331,6 +345,15 @@ impl ThemeDefaults {
     pub(crate) fn get(&self, field: ThemeField) -> &str {
         &self.0[field.index()]
     }
+
+    /// This table as a tab that follows dodo's appearance sees it: the
+    /// preset's values, drawn on the preview pane's own `ground` rather than
+    /// on the preset's page colour. See the module doc's *drawn on dodo's own
+    /// ground*.
+    pub(crate) fn on_ground(mut self, ground: &str) -> Self {
+        self.0[ThemeField::Background.index()] = ground.to_string();
+        self
+    }
 }
 
 /// A resolved theme: which preset to start from, and what to change on top.
@@ -451,7 +474,10 @@ impl TabTheme {
     ///    the same value.
     /// 3. **Storing the first override pins the tab** to `appearance` if it
     ///    was still following the app. See the module doc for why the
-    ///    alternative surprises people.
+    ///    alternative surprises people. Pinning keeps the ground the tab was
+    ///    drawn on — `defaults` for a following tab is
+    ///    [`ThemeDefaults::on_ground`]'s — as a `Background` override, so
+    ///    changing one colour does not also swap the page under the diagram.
     pub(crate) fn set(
         &mut self,
         field: ThemeField,
@@ -470,6 +496,13 @@ impl TabTheme {
         self.overrides.insert(field, canonical);
         if self.preset.is_none() {
             self.preset = Some(appearance);
+            if let Ok(ground) =
+                ThemeField::Background.canonical(defaults.get(ThemeField::Background))
+            {
+                self.overrides
+                    .entry(ThemeField::Background)
+                    .or_insert(ground);
+            }
         }
         Ok(())
     }
@@ -489,11 +522,18 @@ impl TabTheme {
     }
 
     /// The theme a render should actually use, with "follow the appearance"
-    /// already resolved away.
-    pub(crate) fn resolve(&self, appearance: MermaidThemePreset) -> MermaidTheme {
+    /// already resolved away — the appearance's preset, on `ground` unless the
+    /// user moved `Background` themselves. A pinned tab ignores `ground`.
+    pub(crate) fn resolve(&self, appearance: MermaidThemePreset, ground: &str) -> MermaidTheme {
+        let mut overrides = self.overrides.clone();
+        if self.follows_appearance() {
+            overrides
+                .entry(ThemeField::Background)
+                .or_insert_with(|| ground.to_string());
+        }
         MermaidTheme {
             preset: self.base(appearance),
-            overrides: self.overrides.clone(),
+            overrides,
         }
     }
 }
@@ -739,6 +779,54 @@ mod tests {
             "#909090".to_string(),
             "rgba(255, 255, 255, 0.25)".to_string(),
         ])
+    }
+
+    /// The preview pane's ground, as the view would pass it.
+    const GROUND: &str = "#121621";
+
+    #[test]
+    fn a_following_tab_is_drawn_on_the_ground_not_the_presets_page() {
+        let resolved = TabTheme::default().resolve(MermaidThemePreset::Dark, GROUND);
+        assert_eq!(
+            resolved.overrides().collect::<Vec<_>>(),
+            vec![(ThemeField::Background, GROUND)]
+        );
+    }
+
+    #[test]
+    fn a_pinned_tab_keeps_its_presets_own_page() {
+        let mut theme = TabTheme::default();
+        theme.choose_preset(MermaidThemePreset::Dark);
+        let resolved = theme.resolve(MermaidThemePreset::Dark, GROUND);
+        assert_eq!(resolved.overrides().count(), 0);
+    }
+
+    /// The panel and the set rule see the ground through the defaults table,
+    /// so a following tab shows the page it is drawn on and pinning it by
+    /// changing another field keeps that page rather than swapping in the
+    /// preset's.
+    #[test]
+    fn pinning_a_following_tab_keeps_the_ground_it_was_drawn_on() {
+        let defaults = defaults().on_ground(GROUND);
+        let mut theme = TabTheme::default();
+        assert_eq!(theme.value(ThemeField::Background, &defaults), GROUND);
+
+        theme
+            .set(
+                ThemeField::PrimaryColor,
+                "#ff0000",
+                MermaidThemePreset::Dark,
+                &defaults,
+            )
+            .unwrap();
+        assert!(!theme.follows_appearance());
+        let resolved = theme.resolve(MermaidThemePreset::Dark, "#000000");
+        assert!(
+            resolved
+                .overrides()
+                .any(|(field, value)| field == ThemeField::Background && value == GROUND),
+            "{resolved:?}"
+        );
     }
 
     #[test]
@@ -1085,7 +1173,7 @@ mod tests {
         let defaults = defaults();
         let mut theme = TabTheme::default();
         assert_eq!(
-            theme.resolve(MermaidThemePreset::Dark).base(),
+            theme.resolve(MermaidThemePreset::Dark, GROUND).base(),
             MermaidThemePreset::Dark
         );
 
@@ -1097,7 +1185,7 @@ mod tests {
                 &defaults,
             )
             .unwrap();
-        let resolved = theme.resolve(MermaidThemePreset::Modern);
+        let resolved = theme.resolve(MermaidThemePreset::Modern, GROUND);
         assert_eq!(resolved.base(), MermaidThemePreset::Dark);
         assert_eq!(
             resolved.overrides().collect::<Vec<_>>(),
@@ -1120,8 +1208,8 @@ mod tests {
         };
 
         let defaults = defaults();
-        let modern = TabTheme::default().resolve(MermaidThemePreset::Modern);
-        let dark = TabTheme::default().resolve(MermaidThemePreset::Dark);
+        let modern = TabTheme::default().resolve(MermaidThemePreset::Modern, GROUND);
+        let dark = TabTheme::default().resolve(MermaidThemePreset::Dark, GROUND);
         assert_ne!(hash(&modern), hash(&dark));
 
         let mut tweaked = TabTheme::default();
@@ -1135,7 +1223,7 @@ mod tests {
             .unwrap();
         assert_ne!(
             hash(&modern),
-            hash(&tweaked.resolve(MermaidThemePreset::Modern))
+            hash(&tweaked.resolve(MermaidThemePreset::Modern, GROUND))
         );
     }
 
@@ -1152,7 +1240,7 @@ mod tests {
                     .set(field, "#abcdef", MermaidThemePreset::Modern, &defaults)
                     .unwrap();
             }
-            theme.resolve(MermaidThemePreset::Modern)
+            theme.resolve(MermaidThemePreset::Modern, GROUND)
         };
         assert_eq!(
             build([ThemeField::PrimaryColor, ThemeField::Background]),

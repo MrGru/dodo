@@ -242,7 +242,21 @@ mod tests {
             tab.set(*field, value, preset, &defaults)
                 .unwrap_or_else(|error| panic!("{field:?} rejected {value:?}: {error:?}"));
         }
-        tab.resolve(preset)
+        tab.resolve(preset, "#000000")
+    }
+
+    /// The `#333` clash, asserted on the SVG it was made of: a tab following
+    /// a dark appearance paints its page in the pane's ground, and the dark
+    /// preset's own grey appears nowhere.
+    #[test]
+    fn a_following_tab_paints_the_ground_not_the_dark_presets_grey() {
+        let theme = TabTheme::default().resolve(MermaidThemePreset::Dark, "#121621");
+        let svg = renderer()
+            .render("flowchart LR\n  A --> B\n", theme)
+            .expect("renders")
+            .svg;
+        assert!(svg.contains("fill=\"#121621\""), "{svg}");
+        assert!(!svg.contains("#333333"), "{svg}");
     }
 
     #[test]

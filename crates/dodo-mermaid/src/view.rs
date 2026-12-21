@@ -228,7 +228,8 @@ struct MermaidTab {
     /// never restyle. That is the single likeliest way this feature ships
     /// broken, and the key is where it is prevented.
     last_rendered_key: Option<u64>,
-    /// The preset the most recently *scheduled* render was scheduled for.
+    /// The preset — and, for a tab following the appearance, the ground —
+    /// the most recently *scheduled* render was scheduled for.
     ///
     /// Recorded synchronously in [`MermaidView::schedule_render`] rather than
     /// when the debounced task finally runs, because [`MermaidView::render`]
@@ -237,7 +238,10 @@ struct MermaidTab {
     /// the task instead would leave the comparison false for the whole
     /// debounce window, and every frame in it would schedule again — a
     /// debounce that never expires.
-    scheduled_base: Option<MermaidThemePreset>,
+    scheduled_look: Option<Look>,
+    /// The renderer's own time for the last successful render, for the
+    /// shell's status bar ([`MermaidView::status_detail`]).
+    last_render_micros: Option<u64>,
     rendered_image: Option<Arc<RenderImage>>,
     /// The last successful render's raw SVG text — kept alongside the
     /// rasterised [`Self::rendered_image`] purely for Copy SVG / Save SVG
@@ -287,7 +291,7 @@ pub struct MermaidView {
     /// unacceptable once per frame, and the panel reads it once per row per
     /// frame. Root `AGENTS.md`'s "stamp a revision and compare before redoing
     /// the work" rule, with the preset itself as the stamp.
-    theme_defaults: Option<(MermaidThemePreset, ThemeDefaults)>,
+    theme_defaults: Option<(Look, ThemeDefaults)>,
     /// One colour picker per colour field, on the *view* rather than per tab.
     ///
     /// The panel always edits the active tab and only one tab is ever active,
@@ -423,7 +427,8 @@ impl MermaidView {
             render_task: None,
             render_generation: 0,
             last_rendered_key: None,
-            scheduled_base: None,
+            scheduled_look: None,
+            last_render_micros: None,
             rendered_image: None,
             rendered_svg: None,
             render_error: None,
@@ -500,6 +505,7 @@ impl MermaidView {
     /// [`MermaidTab::last_rendered_key`] — see its own doc.
     fn schedule_render(&mut self, id: u64, cx: &mut Context<Self>) {
         let appearance = Self::appearance_preset(cx);
+        let ground = cx.theme().background;
         let Some(tab) = self.tab_mut(id) else {
             return;
         };
@@ -510,8 +516,11 @@ impl MermaidView {
         // is also correct rather than merely convenient — every theme change
         // re-enters this method and replaces the task, so the theme at
         // schedule time is always the theme at expiry.
-        let theme = tab.theme.resolve(appearance);
-        tab.scheduled_base = Some(theme.base());
+        let theme = tab.theme.resolve(appearance, &ground.to_hex());
+        tab.scheduled_look = Some((
+            theme.base(),
+            tab.theme.follows_appearance().then_some(ground),
+        ));
 
         tab.render_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(DEBOUNCE).await;
@@ -574,6 +583,11 @@ impl MermaidView {
                 match output {
                     Ok(rendered) => {
                         tab.render_error = None;
+                        tab.last_render_micros = Some(
+                            (rendered.parse_us + rendered.layout_us + rendered.render_us)
+                                .try_into()
+                                .unwrap_or(u64::MAX),
+                        );
                         tab.rendered_image = cx
                             .svg_renderer()
                             .render_single_frame(rendered.svg.as_bytes(), PREVIEW_SCALE)
@@ -645,21 +659,28 @@ impl MermaidView {
         MermaidThemePreset::for_appearance(cx.theme().is_dark())
     }
 
-    /// The preset actually in effect for the active tab this frame.
-    fn active_base(&self, cx: &App) -> MermaidThemePreset {
+    /// The active tab's [`Look`] this frame.
+    fn active_look(&self, cx: &App) -> Look {
         let appearance = Self::appearance_preset(cx);
-        self.tabs
-            .get(self.active)
-            .map_or(appearance, |tab| tab.theme.base(appearance))
+        match self.tabs.get(self.active) {
+            Some(tab) => look(&tab.theme, appearance, cx),
+            None => (appearance, Some(cx.theme().background)),
+        }
     }
 
-    /// Rebuilds [`Self::theme_defaults`] if `base` is not the preset it was
+    /// Rebuilds [`Self::theme_defaults`] if `look` is not the one it was
     /// built for. See that field's doc for why it is cached at all.
-    fn sync_theme_defaults(&mut self, base: MermaidThemePreset) {
-        if self.theme_defaults.as_ref().map(|(preset, _)| *preset) == Some(base) {
+    fn sync_theme_defaults(&mut self, look: Look) {
+        if self.theme_defaults.as_ref().map(|(built, _)| *built) == Some(look) {
             return;
         }
-        self.theme_defaults = Some((base, preset_defaults(base)));
+        let (base, ground) = look;
+        let defaults = preset_defaults(base);
+        let defaults = match ground {
+            Some(ground) => defaults.on_ground(&ground.to_hex()),
+            None => defaults,
+        };
+        self.theme_defaults = Some((look, defaults));
         // A different base means different defaults behind every control,
         // including the ones no override touches — which is also the only
         // thing that has to mark the controls stale when the *preset* changes.
@@ -1418,10 +1439,9 @@ impl MermaidView {
     /// already **is** single-select: it clears the selection and reports the
     /// one index that was clicked, which is exactly what a mode is.
     ///
-    /// Icons rather than labels, so tooltips are not optional. Both come from
-    /// [`WorkspaceMode::label`], the same three strings the buttons used to
-    /// draw — a tooltip that reworded them would be a second name for one
-    /// thing.
+    /// Labelled `Code | Split | Preview`, the redesign's segmented switch. It
+    /// was three icons with tooltips; the words cost a little width and the
+    /// toolbar wraps for that at a narrow window rather than hiding them.
     fn render_mode_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         ButtonGroup::new("mermaid-mode")
             .outline()
@@ -1430,8 +1450,7 @@ impl MermaidView {
             .children(WorkspaceMode::ALL.map(|mode| {
                 let selected = self.mode == mode;
                 let button = Button::new(mode_button_id(mode))
-                    .icon(mode_icon(mode))
-                    .tooltip(t(mode.label(), cx))
+                    .label(t(mode.label(), cx))
                     .selected(selected);
                 // The group applies its own variant to every child only when
                 // it has one, so leaving it unset is what lets the chosen
@@ -1641,6 +1660,34 @@ impl MermaidView {
             )
     }
 
+    /// [`MermaidTemplate::QUICK`] as one segmented row in the toolbar, each
+    /// button appending its template exactly as the editor's template menu
+    /// does ([`Self::append_template`]). No segment is ever drawn selected:
+    /// a template is an action on the buffer, not a mode the tab is in, and a
+    /// selection would claim a state nothing keeps. The menu still carries
+    /// the full set.
+    fn render_quick_templates(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        ButtonGroup::new("mermaid-quick-templates")
+            .outline()
+            .compact()
+            .small()
+            .children(MermaidTemplate::QUICK.map(|template| {
+                Button::new(("mermaid-quick-template", template as usize))
+                    .label(t(template.label(), cx))
+                    .tooltip(t(mermaid::Text::TemplatesTooltip, cx))
+            }))
+            .on_click(cx.listener(|this, selected: &Vec<usize>, window, cx| {
+                let Some(template) = selected
+                    .first()
+                    .and_then(|index| MermaidTemplate::QUICK.get(*index))
+                    .copied()
+                else {
+                    return;
+                };
+                this.append_template(template, window, cx);
+            }))
+    }
+
     /// Copy source / copy SVG / save `.mmd` / save SVG — workspace plan
     /// phase 6's "Required" scope, and deliberately nothing past it (no
     /// PNG/PDF, no export dialog beyond the platform's own save prompt).
@@ -1654,6 +1701,10 @@ impl MermaidView {
     /// by the motif around it. Giving both copies `Copy` and both saves `Save`
     /// left the tooltip as the only thing telling them apart, which a toolbar
     /// used by sight cannot rely on.
+    ///
+    /// The two that act on the *render* also carry their names, Save SVG as
+    /// the primary button: the redesign makes the diagram's export the
+    /// toolbar's one call to action. The source pair stays icon-only.
     fn render_file_actions(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         h_flex()
             .items_center()
@@ -1667,14 +1718,6 @@ impl MermaidView {
                     .on_click(cx.listener(|this, _, _, cx| this.copy_source(cx))),
             )
             .child(
-                Button::new("mermaid-copy-svg")
-                    .ghost()
-                    .xsmall()
-                    .icon(AppIcon::CopyImage)
-                    .tooltip(t(mermaid::Text::CopySvgTooltip, cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.copy_svg(cx))),
-            )
-            .child(
                 Button::new("mermaid-save-source")
                     .ghost()
                     .xsmall()
@@ -1683,19 +1726,28 @@ impl MermaidView {
                     .on_click(cx.listener(|this, _, _, cx| this.save_source(cx))),
             )
             .child(
-                Button::new("mermaid-save-svg")
+                Button::new("mermaid-copy-svg")
                     .ghost()
-                    .xsmall()
+                    .small()
+                    .icon(AppIcon::CopyImage)
+                    .label(t(mermaid::Text::CopySvgTooltip, cx))
+                    .on_click(cx.listener(|this, _, _, cx| this.copy_svg(cx))),
+            )
+            .child(
+                Button::new("mermaid-save-svg")
+                    .primary()
+                    .small()
                     .icon(AppIcon::ImageDown)
-                    .tooltip(t(mermaid::Text::SaveSvgTooltip, cx))
+                    .label(t(mermaid::Text::SaveSvgTooltip, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.save_svg(cx))),
             )
     }
 }
 
 impl MermaidView {
-    /// Re-renders the active tab when the preset in effect has moved since the
-    /// last render was scheduled.
+    /// Re-renders the active tab when the preset in effect — or, for a tab
+    /// following the appearance, the ground it is drawn on — has moved since
+    /// the last render was scheduled.
     ///
     /// This is what makes the picker's "Automatic" entry mean something: a tab
     /// following dodo's appearance has to restyle when that appearance
@@ -1703,19 +1755,42 @@ impl MermaidView {
     /// and switching it merely refreshes the window. A tab pinned to a preset
     /// is untouched by the same comparison, because its base did not move.
     ///
-    /// Comparing `Copy` enums, never reading the editor's text: this runs in
+    /// A ground moves without the preset moving when dodo switches between two
+    /// dark (or two light) themes, which is why it is half of the [`Look`].
+    ///
+    /// Comparing `Copy` values, never reading the editor's text: this runs in
     /// `render`, and root `AGENTS.md`'s cheap-`render` contract is why the
     /// source is not part of the comparison even though it is part of the
     /// render key.
-    fn sync_appearance_render(&mut self, base: MermaidThemePreset, cx: &mut Context<Self>) {
+    fn sync_appearance_render(&mut self, look: Look, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else {
             return;
         };
-        if tab.scheduled_base == Some(base) {
+        if tab.scheduled_look == Some(look) {
             return;
         }
         let id = tab.id;
         self.schedule_render(id, cx);
+    }
+}
+
+impl MermaidView {
+    /// The active tab's title and how its last render went, for the shell's
+    /// status bar (`Mermaid · <this>`). Built from fields the render pipeline
+    /// already keeps, so reading it per frame copies a title and nothing else.
+    pub fn status_detail(&self, cx: &App) -> Option<SharedString> {
+        let tab = self.tabs.get(self.active)?;
+        let title = t(tab.title.clone(), cx);
+        let state = if tab.render_error.is_some() {
+            Some(t(mermaid::Text::StatusFailed, cx))
+        } else {
+            tab.last_render_micros
+                .map(|micros| t(mermaid::Text::StatusRendered { micros }, cx))
+        };
+        Some(match state {
+            Some(state) => format!("{title} · {state}").into(),
+            None => title,
+        })
     }
 }
 
@@ -1734,12 +1809,12 @@ impl Render for MermaidView {
         // rebuild the defaults table if the base moved, push the new values
         // into the panel's widgets if anything moved them, and re-render the
         // diagram if dodo's appearance changed under a tab that follows it.
-        let base = self.active_base(cx);
-        self.sync_theme_defaults(base);
+        let look = self.active_look(cx);
+        self.sync_theme_defaults(look);
         if self.theme_panel_open {
             self.sync_theme_controls(window, cx);
         }
-        self.sync_appearance_render(base, cx);
+        self.sync_appearance_render(look, cx);
 
         let root = v_flex()
             .id("mermaid-workspace")
@@ -1760,17 +1835,31 @@ impl Render for MermaidView {
             return root;
         };
 
+        // The toolbar wraps rather than clipping: tabs and the quick
+        // templates on the left, the mode switch and the file actions on the
+        // right, and at a narrow window the right half drops to a second line
+        // instead of pushing the Save button out of the pane.
         root.child(
             h_flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
-                .child(self.render_tab_bar(cx))
+                .gap_2()
                 .child(
                     h_flex()
+                        .flex_wrap()
                         .items_center()
                         .gap_3()
-                        .child(self.render_file_actions(cx))
-                        .child(self.render_mode_toggle(cx)),
+                        .child(self.render_tab_bar(cx))
+                        .child(self.render_quick_templates(cx)),
+                )
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_3()
+                        .child(self.render_mode_toggle(cx))
+                        .child(self.render_file_actions(cx)),
                 ),
         )
         .child(
@@ -1806,6 +1895,20 @@ impl Render for MermaidView {
     }
 }
 
+/// The preset a tab is drawn in, plus the ground under it when the tab follows
+/// dodo's appearance (`None` for a pinned tab, which keeps its preset's own
+/// page — see [`crate::theme`]'s *drawn on dodo's own ground*). The ground is
+/// the preview pane's own background, so the diagram's page and the pane are
+/// one surface.
+type Look = (MermaidThemePreset, Option<Hsla>);
+
+fn look(theme: &TabTheme, appearance: MermaidThemePreset, cx: &App) -> Look {
+    (
+        theme.base(appearance),
+        theme.follows_appearance().then_some(cx.theme().background),
+    )
+}
+
 /// Everything a render's output depends on, as one number.
 ///
 /// **The theme is half of it.** This used to hash the source alone, which was
@@ -1818,25 +1921,6 @@ fn render_key(source: &str, theme: &MermaidTheme) -> u64 {
     source.hash(&mut hasher);
     theme.hash(&mut hasher);
     hasher.finish()
-}
-
-/// The glyph a mode is drawn as, now that the switch carries no text.
-///
-/// Three marks that have to be told apart at 16px and mean *source only*,
-/// *both side by side* and *result only*. [`AppIcon::SquareCode`] is a pane
-/// with `< >` in it, [`AppIcon::Columns`] is a pane divided into side-by-side
-/// bands, and [`AppIcon::Eye`] is the one glyph in the set that means "look at
-/// it" rather than naming a thing. All three are already in dodo's vocabulary,
-/// so this adds no SVG — and none of them is the editor's own template button
-/// ([`AppIcon::LayoutDashboard`]), which is the collision that would actually
-/// cost a person time, since that button sits inside the pane the first of
-/// these turns on.
-fn mode_icon(mode: WorkspaceMode) -> AppIcon {
-    match mode {
-        WorkspaceMode::Editor => AppIcon::SquareCode,
-        WorkspaceMode::Split => AppIcon::Columns,
-        WorkspaceMode::Preview => AppIcon::Eye,
-    }
 }
 
 fn mode_button_id(mode: WorkspaceMode) -> &'static str {

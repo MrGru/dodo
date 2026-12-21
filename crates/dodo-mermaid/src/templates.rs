@@ -39,6 +39,14 @@ impl MermaidTemplate {
         MermaidTemplate::Architecture,
     ];
 
+    /// The three the toolbar offers as one-click buttons — the families people
+    /// reach for most; [`Self::ALL`] stays in the editor's template menu.
+    pub(crate) const QUICK: [MermaidTemplate; 3] = [
+        MermaidTemplate::Sequence,
+        MermaidTemplate::Flowchart,
+        MermaidTemplate::State,
+    ];
+
     pub(crate) fn label(self) -> mermaid::Text {
         match self {
             MermaidTemplate::Flowchart => mermaid::Text::TemplateFlowchart,
