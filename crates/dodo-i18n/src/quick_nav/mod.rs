@@ -19,8 +19,30 @@ pub enum Text {
     Base64Pattern,
     MermaidPattern,
     PatternInvalid(String),
-    PatternTooLong { length: usize, limit: usize },
+    PatternTooLong {
+        length: usize,
+        limit: usize,
+    },
     StoreError(String),
     StoreMissingVersion,
-    StoreUnsupportedVersion { found: u64, understood: u32 },
+    StoreUnsupportedVersion {
+        found: u64,
+        understood: u32,
+    },
+
+    // The Spotlight: what a recognised paste is called, and the row that
+    // opens it.
+    KindCurl,
+    KindDatabaseUri,
+    KindJwt,
+    KindJson,
+    KindBase64,
+    KindMermaid,
+    /// `kind` and `tool` arrive already translated: one of the `Kind*` strings
+    /// above and the receiving tool's sidebar title.
+    OpenIn {
+        kind: String,
+        tool: String,
+    },
+    SpotlightNoMatch,
 }

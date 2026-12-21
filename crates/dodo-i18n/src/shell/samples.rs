@@ -14,6 +14,8 @@ samples! {
     plain Language;
     plain LanguageDescription;
     plain Theme;
+    plain ThemeDark;
+    plain ThemeLight;
     plain ThemeDescription;
     plain FontSize;
     plain FontSizeDescription;

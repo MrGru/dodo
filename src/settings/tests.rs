@@ -124,11 +124,10 @@ fn start_with_os_write_transitions_keep_only_trustworthy_values() {
 /// Measures a setting row against the box that has to contain it.
 ///
 /// These are the only tests here that need a frame. They do not drive the
-/// dialog — `Root::new` dereferences a real `NSView`, so a dialog cannot be
-/// hosted in a GPUI test window on macOS — but the dialog contributes nothing
-/// to a row's width except the box it hands the panel, so the panel is rendered
-/// directly into a div of exactly that width ([`DIALOG_WIDTH`] less
-/// `CARD_CHROME`) and the row is measured inside it.
+/// whole window: the shell contributes nothing to a row's width except the box
+/// it hands the panel — the window less the icon rail, the page being drawn
+/// edge to edge in the pane — so the panel is rendered directly into a div of
+/// exactly that width and the row is measured inside it.
 ///
 /// The field is a stand-in rather than the real [`pattern_field`]: nothing can
 /// tag a library-internal element for `debug_bounds`, so the probe reproduces
@@ -146,13 +145,10 @@ pub(super) mod row_layout {
         SharedString, Styled as _, TestAppContext, VisualTestContext, Window, div, px, size,
     };
 
-    use super::super::{DIALOG_WIDTH, SIDEBAR_WIDTH};
+    use super::super::SIDEBAR_WIDTH;
+    use crate::layout::{settings_page_width, window_min_size};
 
-    /// What the dialog card keeps for itself before the panel sees any width:
-    /// a 1px border and `Dialog`'s default `Edges::all(16)` padding, per side.
-    const CARD_CHROME: Pixels = px(34.);
-
-    /// The settings panel, sized and configured exactly as the dialog does it,
+    /// The settings panel, sized and configured exactly as the page does it,
     /// holding one item that stands in for a quick-navigation pattern row.
     ///
     /// `stacked` picks how that item is built: through [`super::super::quick_nav::input_item`],
@@ -226,20 +222,18 @@ pub(super) mod row_layout {
         (field.right(), panel.right())
     }
 
-    /// The panel width the dialog actually hands the settings panel, plus what
-    /// it would have at the narrowest the window itself can be dragged. The
-    /// dialog does not resize with the window, so the second is hypothetical
-    /// today — but measuring both says the row is bounded by its own box rather
-    /// than by luck about how much room happens to be there.
+    /// The panel width the page has in the window dodo opens (900px wide),
+    /// and at the narrowest the window itself can be dragged. The page follows
+    /// the window now, so the narrow one is real.
     fn widths() -> [Pixels; 2] {
         [
-            DIALOG_WIDTH - CARD_CHROME,
-            crate::layout::window_min_size().width - CARD_CHROME,
+            settings_page_width(px(900.)),
+            settings_page_width(window_min_size().width),
         ]
     }
 
     #[gpui_kit::test]
-    fn a_pattern_row_stays_inside_the_card(cx: &mut TestAppContext) {
+    fn a_pattern_row_stays_inside_the_pane(cx: &mut TestAppContext) {
         for width in widths() {
             let (field, panel) = edges(cx, width, true);
             assert!(
@@ -251,10 +245,12 @@ pub(super) mod row_layout {
 
     /// Why [`super::super::quick_nav::input_item`] exists. Not a wish — if this ever stops
     /// overflowing, the stacked layout is no longer load-bearing and the row can
-    /// go back to sitting beside its label.
+    /// go back to sitting beside its label. Measured at the window dodo opens:
+    /// at the narrowest window the panel is under the library's own 480px
+    /// stacking threshold and it stacks every row by itself.
     #[gpui_kit::test]
     fn a_side_by_side_row_would_not_fit(cx: &mut TestAppContext) {
-        let width = DIALOG_WIDTH - CARD_CHROME;
+        let width = settings_page_width(px(900.));
         let (field, panel) = edges(cx, width, false);
         assert!(
             field > panel,

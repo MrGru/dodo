@@ -33,5 +33,15 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
                  defaults are in use and the file is being left alone."
         )
         .into(),
+        Text::KindCurl => "cURL command".into(),
+        Text::KindDatabaseUri => "Database URI".into(),
+        Text::KindJwt => "JWT".into(),
+        Text::KindJson => "JSON".into(),
+        Text::KindBase64 => "Base64 text".into(),
+        Text::KindMermaid => "Mermaid diagram".into(),
+        Text::OpenIn { kind, tool } => format!("Open {kind} in {tool}").into(),
+        Text::SpotlightNoMatch => {
+            "No tool matches, and this is not a format dodo recognises.".into()
+        }
     }
 }

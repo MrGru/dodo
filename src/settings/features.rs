@@ -41,15 +41,16 @@ pub(super) fn features_page(layout: &WeakEntity<Layout>, cx: &App) -> SettingPag
     SettingPage::new(title.clone())
         .icon(AppIcon::Layers)
         .resettable(false)
+        .description(t(shell::Text::FeaturesDescription, cx))
         .group(
-            SettingGroup::new().title(title.clone()).item(
+            SettingGroup::new().item(
                 SettingItem::render(move |_, _, cx| feature_list(&layout, cx))
                     .keywords([title.clone()]),
             ),
         )
 }
 
-/// The description, then the rows.
+/// The rows. The page header carries the description.
 fn feature_list(layout: &WeakEntity<Layout>, cx: &mut App) -> AnyElement {
     let Some(pane) = layout.upgrade() else {
         return div().into_any_element();
@@ -72,17 +73,7 @@ fn feature_list(layout: &WeakEntity<Layout>, cx: &mut App) -> AnyElement {
         })
         .collect();
 
-    v_flex()
-        .w_full()
-        .gap_2()
-        .child(
-            div()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(t(shell::Text::FeaturesDescription, cx)),
-        )
-        .child(v_flex().w_full().gap_1().children(rows))
-        .into_any_element()
+    v_flex().w_full().gap_1().children(rows).into_any_element()
 }
 
 /// One tool's row: the handle, the tool, the two move buttons, the switch.

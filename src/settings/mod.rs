@@ -1,4 +1,4 @@
-//! The Settings dialog, plus the app-level state it edits.
+//! The Settings page, plus the app-level state it edits.
 //!
 //! There is deliberately no settings struct of our own for appearance: font
 //! size, border radius and colours all live on `gpui_kit::component::Theme`, which
@@ -19,9 +19,16 @@
 //! the right granularity for that memory. [`general::run_scripts_field`] says the same
 //! thing at the control; [`crate::session`]'s module doc argues it.
 //!
-//! The dialog body is [`view::SettingsView`]: a quick-navigation search box above the
+//! The page is [`view::SettingsView`]: a quick-navigation search box above the
 //! library's own settings panel. Typing fuzzy-matches every setting and picking
 //! a result jumps to it.
+//!
+//! **It is a page of the main pane, not a dialog.** It was a 760px modal, which
+//! clipped its own rows (see [`quick_nav::pattern_field`]) and could not grow
+//! with the window; `Layout` now swaps the pane to it ([`open`],
+//! `Layout::show_settings`) and back again when a tool is chosen. Each page
+//! names itself once — the page header — and its groups carry no second copy
+//! of that title, so neither the panel nor its sidebar repeats a heading.
 //!
 //! # One page here is not a setting but an editor
 //!
@@ -45,30 +52,24 @@ mod view;
 #[cfg(test)]
 mod tests;
 
-use gpui_kit::component::{ThemeRegistry, WindowExt as _};
+use gpui_kit::component::ThemeRegistry;
 use gpui_kit::*;
 
 use self::view::SettingsView;
 use crate::assets::Assets;
-use crate::dialog_slot::{self, SingleDialog};
-use crate::i18n::{shell, t};
 use crate::layout::Layout;
 pub use appearance::{apply_session, toggle_theme};
 
-/// Width of the dialog card, and of the settings panel's own sidebar inside it.
-///
-/// Named because the row layout depends on what is left over: the card spends
-/// 2px on its border and `Dialog`'s own `Edges::all(16)` padding on each side,
-/// the settings sidebar takes [`SIDEBAR_WIDTH`] of the rest, and each setting
-/// row is what remains less the page's own `px_4`.
-/// `tests::row_layout::a_pattern_row_stays_inside_the_card` does that arithmetic
-/// against a real frame; see [`quick_nav::pattern_field`] for why it matters.
-const DIALOG_WIDTH: Pixels = px(760.);
+/// Width of the settings panel's own sidebar. Each setting row is the pane's
+/// width less this and the page's own `px_4`;
+/// `tests::row_layout::a_pattern_row_stays_inside_the_pane` does that
+/// arithmetic against a real frame — see [`quick_nav::pattern_field`] for why
+/// it matters.
 const SIDEBAR_WIDTH: Pixels = px(200.);
 
 /// Key context of the search box. Escape has to be bound *tighter* than the
-/// text input's own Escape, which propagates all the way to the dialog and
-/// closes it — see [`view::SettingsView::dismiss_results`].
+/// text input's own Escape, which propagates all the way to the pane's
+/// leave-insert-mode — see [`view::SettingsView::dismiss_results`].
 const SEARCH_CONTEXT: &str = "SettingsSearch";
 
 actions!(dodo, [DismissSettingsResults]);
@@ -100,39 +101,20 @@ pub fn init(cx: &mut App) {
     }
 }
 
-/// The marker that keys this dialog's single slot. See [`crate::dialog_slot`].
-struct SettingsDialog;
-
-impl SingleDialog for SettingsDialog {}
-
-/// Opens the Settings dialog. The dialog is dismissed with Escape, the close
-/// button, or a click on the overlay.
+/// Builds the Settings page for the main pane. `Layout::show_settings` is the
+/// only caller and the only thing that decides when it is shown.
 ///
-/// **There is only ever one.** Two things open it — the sidebar footer's button
-/// and the menu bar item's Settings row — and a dialog layer is a stack, so
-/// until [`dialog_slot`](crate::dialog_slot) was put in front of it the two
-/// paths put two identical cards on top of each other. A second request is
-/// dropped rather than served; `on_close` is what gives the slot back, and it
-/// pops nothing itself, so one dismissal stays one dismissal.
-///
-/// `layout` is the pane the Features page edits, and is the one thing here that
-/// is not a global: which tools the sidebar lists is `Layout`'s state, because
-/// changing it has to move the main pane off a tool that has just stopped being
-/// listed. It is held **weakly** and never read while this runs — `open` is
-/// reached from a click listener that has `Layout` leased, so a read here would
-/// panic. See `gpui-component-recipes`.
+/// `layout` is the pane the Features page edits — which tools the sidebar
+/// lists is `Layout`'s state, because changing it has to move the main pane off
+/// a tool that has just stopped being listed. It is held **weakly** and never
+/// read while this runs: `Layout` is leased to the caller.
+pub fn page(layout: WeakEntity<Layout>, window: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(|cx| SettingsView::new(layout, window, cx)).into()
+}
+
+/// Shows the Settings page in the main window — the menu bar item's way in.
+/// Inside the window, the rail and `Cmd`/`Ctrl`+`,` call
+/// `Layout::show_settings` directly.
 pub fn open(layout: WeakEntity<Layout>, window: &mut Window, cx: &mut App) {
-    if !dialog_slot::claim::<SettingsDialog>(window, cx) {
-        return;
-    }
-
-    let view = cx.new(|cx| SettingsView::new(layout, window, cx));
-
-    window.open_dialog(cx, move |dialog, _, cx| {
-        dialog
-            .title(t(shell::Text::Settings, cx))
-            .w(DIALOG_WIDTH)
-            .on_close(|_, _, cx| dialog_slot::release::<SettingsDialog>(cx))
-            .child(view.clone())
-    });
+    _ = layout.update(cx, |layout, cx| layout.show_settings(window, cx));
 }

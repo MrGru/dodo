@@ -1735,7 +1735,6 @@ dependencies = [
  "dodo-app-icon",
  "dodo-cleaner",
  "dodo-database",
- "dodo-dialog-slot",
  "dodo-docker",
  "dodo-encoder-decoder",
  "dodo-flow",

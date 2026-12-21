@@ -201,6 +201,18 @@ impl Detector {
         }
     }
 
+    /// What the Spotlight calls text this detector recognised.
+    pub fn kind(self) -> Str {
+        match self {
+            Detector::Curl => quick_nav::Text::KindCurl.into(),
+            Detector::DatabaseUri => quick_nav::Text::KindDatabaseUri.into(),
+            Detector::Jwt => quick_nav::Text::KindJwt.into(),
+            Detector::Json => quick_nav::Text::KindJson.into(),
+            Detector::Base64 => quick_nav::Text::KindBase64.into(),
+            Detector::Mermaid => quick_nav::Text::KindMermaid.into(),
+        }
+    }
+
     /// Whether this detector's pattern is a **gate** in front of a real parser
     /// or the **shape test** itself. It decides which description the settings
     /// field carries, and it is the module doc's rule made checkable.

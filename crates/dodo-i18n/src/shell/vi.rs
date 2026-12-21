@@ -14,6 +14,8 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
                 "Ngôn ngữ dùng cho các nhãn của ứng dụng.".into()
             }
         Text::Theme => "Chủ đề".into(),
+        Text::ThemeDark => "Tối".into(),
+        Text::ThemeLight => "Sáng".into(),
         Text::ThemeDescription => "Bảng màu của toàn bộ ứng dụng.".into(),
         Text::FontSize => "Cỡ chữ".into(),
         Text::FontSizeDescription => {

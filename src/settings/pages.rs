@@ -4,7 +4,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
 use gpui_kit::*;
 
-use super::appearance::{font_size_field, radius_field, theme_field};
+use super::appearance::{Swatch, font_size_field, radius_field, theme_field};
 use super::features::features_page;
 use super::general::{StartupStatus, language_field, run_scripts_field};
 // The declaration in `general` carries this gate and so does the use site
@@ -18,10 +18,15 @@ use crate::i18n::{shell, t};
 use crate::layout::Layout;
 use crate::session::Session;
 
-/// The dialog's sections, in sidebar order.
+/// The page's sections, in sidebar order.
 ///
 /// `highlight` is the setting the search box last jumped to; its control is
 /// drawn with the accent colour so the user can see where they landed.
+///
+/// **No group repeats its page's title.** The library draws a page's title as
+/// the page header *and* lists every titled group as a sub-entry under the
+/// page in its sidebar, so a group titled like its page is the same heading
+/// three times. Each page here is one untitled group.
 ///
 /// Each item still repeats its section name as a search keyword. The library's
 /// own search box — which is what those keywords feed — is left out with
@@ -32,6 +37,7 @@ pub(super) fn pages(
     layout: &WeakEntity<Layout>,
     highlight: Option<Setting>,
     start_with_os: Rc<Cell<StartupStatus>>,
+    swatches: Rc<[Swatch]>,
     cx: &App,
 ) -> Vec<SettingPage> {
     let general = t(shell::Text::General, cx);
@@ -39,7 +45,6 @@ pub(super) fn pages(
     let lit = |setting: Setting| highlight == Some(setting);
 
     let mut general_group = SettingGroup::new()
-        .title(general.clone())
         .item(
             SettingItem::new(
                 t(shell::Text::Language, cx),
@@ -101,7 +106,15 @@ pub(super) fn pages(
             .resettable(false)
             .group(
                 SettingGroup::new()
-                    .title(appearance.clone())
+                    .item(
+                        SettingItem::new(
+                            t(shell::Text::Theme, cx),
+                            theme_field(swatches, lit(Setting::Theme)),
+                        )
+                        .description(t(shell::Text::ThemeDescription, cx))
+                        .layout(Axis::Vertical)
+                        .keywords([appearance.clone()]),
+                    )
                     .item(
                         SettingItem::new(
                             t(shell::Text::FontSize, cx),
@@ -116,14 +129,6 @@ pub(super) fn pages(
                             highlighted(radius_field(), lit(Setting::BorderRadius), cx),
                         )
                         .description(t(shell::Text::BorderRadiusDescription, cx))
-                        .keywords([appearance.clone()]),
-                    )
-                    .item(
-                        SettingItem::new(
-                            t(shell::Text::Theme, cx),
-                            highlighted(theme_field(), lit(Setting::Theme), cx),
-                        )
-                        .description(t(shell::Text::ThemeDescription, cx))
                         .keywords([appearance]),
                     ),
             ),

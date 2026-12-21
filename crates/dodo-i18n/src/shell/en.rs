@@ -14,6 +14,8 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
                 "The language used for the app's own labels.".into()
             }
         Text::Theme => "Theme".into(),
+        Text::ThemeDark => "Dark".into(),
+        Text::ThemeLight => "Light".into(),
         Text::ThemeDescription => {
                 "The colour scheme of the whole app.".into()
             }

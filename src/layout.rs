@@ -28,10 +28,18 @@
 //! thirds are equal (`flex_1` on a zero basis) so the omnibar is centred on the
 //! window, not on the space the breadcrumb happens to leave.
 //!
-//! **The omnibar is quick navigation's front door, not a second feature.** It
-//! runs the clipboard through exactly what `Cmd`/`Ctrl`+`V` runs it through
-//! ([`Layout::navigate_from_clipboard`]); the Spotlight overlay it will open is
-//! a later task, and until then a clipboard nothing recognises does nothing.
+//! **The omnibar is quick navigation's front door, not a second feature.** It,
+//! `Cmd`/`Ctrl`+`K` and the rail's Quick Nav entry open the Spotlight
+//! ([`spotlight`]), which runs the clipboard through exactly what
+//! `Cmd`/`Ctrl`+`V` runs it through and offers the answer as its first row,
+//! above the tools. `Cmd`/`Ctrl`+`V` and `p` in normal mode still jump directly.
+//!
+//! **Settings is a page of the pane, not a dialog.** [`Layout::show_settings`]
+//! swaps the main pane to it, the rail's Settings entry lights up as the
+//! active row, and choosing any tool — a rail click, `Cmd`/`Ctrl`+_N_, a quick
+//! navigation jump — swaps it back, because every one of those goes through
+//! [`Layout::activate`]. `Esc` in normal mode closes it too, as it closed the
+//! dialog it replaced. It is not a tool and is never persisted as the open one.
 //!
 //! **The rail** has two widths, icons and labelled, and the title bar's toggle
 //! switches them; whether it is *drawn* labelled is also a function of the
@@ -49,6 +57,7 @@
 //! validity badge) need each tool crate to publish them and arrive with that
 //! tool's screen.
 
+mod spotlight;
 mod tabs;
 
 use std::collections::HashMap;
@@ -68,7 +77,7 @@ use crate::input_method::InputMethod;
 use crate::input_method::models::settings::Scheme;
 use crate::quick_nav::models::detect::Detector;
 use crate::quick_nav::models::route::Route;
-use crate::quick_nav::{self, LeaveInsertMode, QuickNav, QuickNavigate};
+use crate::quick_nav::{self, LeaveInsertMode, OpenSpotlight, QuickNav, QuickNavigate};
 use crate::session::Session;
 use crate::session::models::features::{FeatureError, Features};
 use crate::settings;
@@ -227,6 +236,13 @@ pub fn window_min_size() -> Size<Pixels> {
     )
 }
 
+/// The width the Settings page is laid out in, in a window this wide showing
+/// the icon rail: the page is drawn edge to edge in the pane.
+#[cfg(test)]
+pub(crate) fn settings_page_width(window_width: Pixels) -> Pixels {
+    window_width - px(RAIL_COLLAPSED_WIDTH)
+}
+
 /// The box the active tool is rendered into, and the scroll container around
 /// it. They are a pair and are written here rather than inline in
 /// [`Layout::render`] because the two together are one rule that is easy to
@@ -316,6 +332,10 @@ pub struct Layout {
     ///
     /// [`AvailableUpdate`]: crate::updater::AvailableUpdate
     _update: Subscription,
+    /// The Settings page, while the pane is showing it instead of a tool. Built
+    /// fresh on every open, as the dialog it replaced was, so the OS-backed
+    /// start-with-OS switch is re-read each time.
+    settings: Option<AnyView>,
     /// One live view per tool, built once and never rebuilt — the [`tools!`]
     /// table's own struct, so the pane a row declares is the pane this holds.
     ///
@@ -360,6 +380,7 @@ impl Layout {
             // Only a repaint: the button reads the global directly in `render`,
             // so nothing here has to carry the version — it just has to notice.
             _update: cx.observe_global::<updater::AvailableUpdate>(|_, cx| cx.notify()),
+            settings: None,
             panes,
         }
     }
@@ -371,6 +392,7 @@ impl Layout {
     /// leaves the app in exactly the state a click would have.
     fn activate(&mut self, view: View, cx: &mut Context<Self>) {
         self.active = Some(view);
+        self.settings = None;
         self.sync_docker(cx);
         // Re-selecting the tool already open writes nothing: `Session::edit`
         // drops a change that leaves the document as it was.
@@ -495,8 +517,7 @@ impl Layout {
         }
     }
 
-    /// The body of [`Self::quick_navigate`], also what the omnibar and the
-    /// rail's Quick Nav entry run: read the clipboard, detect, jump. Returns
+    /// The body of [`Self::quick_navigate`]: read the clipboard, detect, jump. Returns
     /// whether it went anywhere, so the key handler knows whether to let the
     /// keystroke carry on.
     fn navigate_from_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -509,6 +530,14 @@ impl Layout {
         let Some(route) = route else {
             return false;
         };
+        self.follow_route(route, window, cx);
+        true
+    }
+
+    /// Shows the tool a route belongs to — in its own window if it is
+    /// detached — and hands it the payload. Quick navigation's one way of
+    /// going somewhere, from a key or from the Spotlight.
+    fn follow_route(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
         let view = View::for_detector(route.detector());
         if let Some(handle) = self.detached.get(&view) {
             // The tool's input and any dialogs must use their actual host.
@@ -520,14 +549,77 @@ impl Layout {
             self.activate(view, cx);
             self.apply_route(route, window, cx);
         }
-        true
+    }
+
+    /// `Cmd`/`Ctrl`+`K`.
+    fn open_spotlight_action(
+        &mut self,
+        _: &OpenSpotlight,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_spotlight(window, cx);
+    }
+
+    /// Opens the Spotlight: the clipboard, recognised exactly as
+    /// [`Self::navigate_from_clipboard`] would recognise it, above every tool the
+    /// rail lists and Settings, each with its shortcut.
+    fn open_spotlight(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let allowed = Self::allowed_detectors(&self.features);
+        let clipboard = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .and_then(|text| {
+                QuickNav::detect(&text, &allowed, cx)
+                    .map(|route| spotlight::Detected::new(route, &text, cx))
+            });
+        let entries = self
+            .visible_tools()
+            .enumerate()
+            .map(|(index, view)| spotlight::Entry {
+                target: spotlight::Target::Tool(view),
+                icon: view.icon(),
+                title: t(view.title(), cx),
+                shortcut: section_shortcut(index).map(SharedString::from),
+            })
+            .chain([spotlight::Entry {
+                target: spotlight::Target::Settings,
+                icon: AppIcon::Settings,
+                title: t(shell::Text::Settings, cx),
+                shortcut: Some(settings_shortcut().into()),
+            }])
+            .collect();
+        spotlight::open(
+            cx.entity().downgrade(),
+            clipboard,
+            allowed,
+            entries,
+            window,
+            cx,
+        );
+    }
+
+    /// Acts on a row confirmed in the Spotlight.
+    fn go(&mut self, target: spotlight::Target, window: &mut Window, cx: &mut Context<Self>) {
+        match target {
+            spotlight::Target::Route(route) => self.follow_route(route, window, cx),
+            spotlight::Target::Tool(view) => self.activate(view, cx),
+            spotlight::Target::Settings => self.show_settings(window, cx),
+        }
+    }
+
+    /// Swaps the main pane to the Settings page. Already showing, it is left as
+    /// it is — search, page and scroll position included.
+    pub fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.is_none() {
+            self.settings = Some(settings::page(cx.entity().downgrade(), window, cx));
+        }
+        cx.notify();
     }
 
     /// `Cmd`/`Ctrl`+`,`.
     fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
-        // The weak handle is taken, not read: `settings::open` must not read
-        // this entity while it is leased to this very handler.
-        settings::open(cx.entity().downgrade(), window, cx);
+        self.show_settings(window, cx);
     }
 
     /// `Cmd+V` / `Ctrl+V` in normal mode while the JSON formatter is the open
@@ -638,7 +730,13 @@ impl Layout {
         cx: &mut Context<Self>,
     ) {
         if self.focus.is_focused(window) {
-            cx.propagate();
+            // Already in normal mode: the one thing left to leave is the
+            // Settings page, which `Esc` closed when it was a dialog.
+            if self.settings.take().is_some() {
+                cx.notify();
+            } else {
+                cx.propagate();
+            }
             return;
         }
         window.focus(&self.focus, cx);
@@ -701,7 +799,7 @@ impl Layout {
                     .text_color(theme.foreground)
                     .child("Dodo"),
             )
-            .when_some(self.active, |this, view| {
+            .when_some(self.pane_title(cx), |this, title| {
                 this.child("/").child(
                     div()
                         .min_w_0()
@@ -709,7 +807,7 @@ impl Layout {
                         .text_ellipsis()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.foreground)
-                        .child(t(view.title(), cx)),
+                        .child(title),
                 )
             });
 
@@ -734,9 +832,7 @@ impl Layout {
                 let hint = t(shell::Text::QuickNavigation, cx);
                 move |window, cx| Tooltip::new(hint.clone()).build(window, cx)
             })
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.navigate_from_clipboard(window, cx);
-            }))
+            .on_click(cx.listener(|this, _, window, cx| this.open_spotlight(window, cx)))
             .when(is_windows, |this| this.occlude())
             .child(
                 h_flex()
@@ -754,19 +850,7 @@ impl Layout {
                             .child(t(shell::Text::OmnibarPlaceholder, cx)),
                     ),
             )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .px_1()
-                    .rounded(px(4.))
-                    .bg(theme.muted)
-                    .border_1()
-                    .border_color(theme.border)
-                    .font_family(theme.mono_font_family.clone())
-                    .text_size(px(10.))
-                    .text_color(theme.muted_foreground)
-                    .child(omnibar_shortcut()),
-            );
+            .child(key_chip(omnibar_shortcut(), cx));
 
         // Shown only when a check has found a newer version — the button is
         // absent otherwise. Opens the very dialog the sidebar's old "Check for
@@ -926,7 +1010,7 @@ impl Layout {
             .children(rows);
 
         let layout = cx.entity();
-        let weak = layout.downgrade();
+        let settings = layout.clone();
         let footer = v_flex()
             .w_full()
             .flex_shrink_0()
@@ -943,9 +1027,7 @@ impl Layout {
                     cx,
                 )
                 .on_click(move |_, window, cx| {
-                    layout.update(cx, |this, cx| {
-                        this.navigate_from_clipboard(window, cx);
-                    });
+                    layout.update(cx, |this, cx| this.open_spotlight(window, cx));
                 }),
             )
             .child(
@@ -954,11 +1036,13 @@ impl Layout {
                     AppIcon::Settings,
                     t(shell::Text::Settings, cx),
                     Some(settings_shortcut().to_owned()),
-                    false,
+                    self.settings.is_some(),
                     expanded,
                     cx,
                 )
-                .on_click(move |_, window, cx| settings::open(weak.clone(), window, cx)),
+                .on_click(move |_, window, cx| {
+                    settings.update(cx, |this, cx| this.show_settings(window, cx));
+                }),
             );
 
         v_flex()
@@ -989,7 +1073,7 @@ impl Layout {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let layout = cx.entity();
-        let active = self.active == Some(view);
+        let active = self.active == Some(view) && self.settings.is_none();
         let button = rail_button(
             view.code(),
             view.icon(),
@@ -1037,6 +1121,15 @@ impl Layout {
         self.draggable_row(button, view, index, header, marker, cx)
     }
 
+    /// What the breadcrumb names after `Dodo /`: Settings while it is open,
+    /// otherwise the tool in the pane.
+    fn pane_title(&self, cx: &App) -> Option<SharedString> {
+        if self.settings.is_some() {
+            return Some(t(shell::Text::Settings, cx));
+        }
+        self.active.map(|view| t(view.title(), cx))
+    }
+
     /// The 26px status bar. See the module doc: shell-level, for now.
     fn status_bar(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
@@ -1060,9 +1153,10 @@ impl Layout {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .child(div().size(px(6.)).rounded_full().bg(theme.success))
-                    .child(match self.active {
-                        Some(view) => status_text(view, cx),
-                        None => t(shell::Text::ToolsDetached, cx),
+                    .child(match (&self.settings, self.active) {
+                        (Some(_), _) => t(shell::Text::Settings, cx),
+                        (None, Some(view)) => status_text(view, cx),
+                        (None, None) => t(shell::Text::ToolsDetached, cx),
                     }),
             )
             .child(
@@ -1141,6 +1235,23 @@ fn rail_button(
         .child(content)
 }
 
+/// A keyboard chord drawn as a key cap — the omnibar's `⌘K`, the Spotlight's
+/// shortcuts and its `↵`.
+fn key_chip(text: impl Into<SharedString>, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .flex_shrink_0()
+        .px_1()
+        .rounded(px(4.))
+        .bg(theme.muted)
+        .border_1()
+        .border_color(theme.border)
+        .font_family(theme.mono_font_family.clone())
+        .text_size(px(10.))
+        .text_color(theme.muted_foreground)
+        .child(text.into())
+}
+
 /// `Tool · Block` — two independently translated names and a separator that
 /// carries no language, so nothing is concatenated *into* a sentence.
 fn status_text(view: View, cx: &App) -> SharedString {
@@ -1206,6 +1317,7 @@ impl Render for Layout {
             .on_action(cx.listener(Self::leave_insert_mode))
             .on_action(cx.listener(Self::activate_section))
             .on_action(cx.listener(Self::open_settings))
+            .on_action(cx.listener(Self::open_spotlight_action))
             .map(|root| tabs::drag_events(root, cx.entity()))
             .size_full()
             .bg(cx.theme().background)
@@ -1216,9 +1328,18 @@ impl Render for Layout {
                     .flex_1()
                     .min_h_0()
                     .child(self.rail(expanded, cx))
-                    .child(match self.active {
-                        Some(view) => self.tool_pane(view),
-                        None => div()
+                    .child(match (&self.settings, self.active) {
+                        // Edge to edge: the page carries its own sidebar and
+                        // scrolls its own sections, so neither the pane's
+                        // padding nor its scroll container belongs around it.
+                        (Some(settings), _) => div()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .h_full()
+                            .child(settings.clone()),
+                        (None, Some(view)) => self.tool_pane(view),
+                        (None, None) => div()
                             .flex_1()
                             .flex()
                             .items_center()
@@ -1417,7 +1538,7 @@ mod tests {
         let source = include_str!("layout.rs");
         let rail = item_source(source, "fn rail(&self");
         assert!(
-            rail.contains("\"open-settings\"") && rail.contains("settings::open"),
+            rail.contains("\"open-settings\"") && rail.contains("show_settings"),
             "the Settings entry has left the rail; the Features page assumes it \
              is always reachable",
         );

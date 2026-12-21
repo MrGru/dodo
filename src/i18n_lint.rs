@@ -38,6 +38,10 @@
 /// modules have no text sinks and are not worth scanning.
 const SOURCES: [(&str, &str); 49] = [
     ("src/layout.rs", include_str!("layout.rs")),
+    (
+        "src/layout/spotlight.rs",
+        include_str!("layout/spotlight.rs"),
+    ),
     ("src/layout/tabs.rs", include_str!("layout/tabs.rs")),
     (
         "crates/dodo-json-formatter/src/lib.rs",
@@ -51,7 +55,6 @@ const SOURCES: [(&str, &str); 49] = [
         "crates/dodo-encoder-decoder/src/lib.rs",
         include_str!("../crates/dodo-encoder-decoder/src/lib.rs"),
     ),
-    ("src/settings/mod.rs", include_str!("settings/mod.rs")),
     (
         "src/settings/appearance.rs",
         include_str!("settings/appearance.rs"),

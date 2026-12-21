@@ -131,13 +131,6 @@ dodo-app-icon = { path = "crates/dodo-app-icon" }
 # environment. `main.rs`'s own `paths` module is the seam: it reads the one thing
 # a pure crate cannot — the target triple `build.rs` embedded — and hands it over.
 dodo-paths = { path = "crates/dodo-paths" }
-# The single slot behind Settings' and the updater's dialogs. It used to be
-# `src/dialog_slot.rs`; it had to become a crate the moment the updater left
-# this binary, because the slot is a gpui `Global` and a `Global` is identified
-# by its **type** — a copy on each side of the boundary would be two slots, and
-# the two-identical-cards defect would come straight back. `main.rs` aliases it
-# to `crate::dialog_slot`, so `settings.rs` is unchanged.
-dodo-dialog-slot = { path = "crates/dodo-dialog-slot" }
 # Every string dodo shows a user. The catalogue is reachable without `gpui` —
 # a pure model holds a `Str` and a test renders it with no window — which is why
 # the UI half (the gpui global, `Language::current` / `set`, `t()`) is behind the

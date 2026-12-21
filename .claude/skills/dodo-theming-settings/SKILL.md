@@ -3,7 +3,7 @@ name: dodo-theming-settings
 description: How dodo's themes, font size, border radius and language switching actually work - where vendored theme JSON lives, how it reaches ThemeRegistry, why writing gpui_component::Theme applies live, how to add a language, and which library widgets cache their strings and need sync_language. Load when adding or changing a setting, adding/removing a theme or a language, or when a settings change does not take effect until restart. For adding or changing user-facing text, load `dodo-i18n-text` instead.
 ---
 
-Two things own all of this: `src/settings.rs` (the dialog and the app-level state it edits) and
+Two things own all of this: `src/settings/` (the Settings page and the app-level state it edits) and
 `crates/dodo-i18n/` (localization).
 
 **Everything on this page is persisted across restarts except one setting.** Theme, font size,
@@ -32,16 +32,17 @@ none.
 
 **The Features page is the one that picks neither, and it is worth knowing why before copying it.**
 Which tools the sidebar lists is `Layout`'s state, because changing it has to move the main pane off
-a tool that has just stopped being listed — so `settings::open` is handed a `WeakEntity<Layout>` and
+a tool that has just stopped being listed — so `settings::page` is handed a `WeakEntity<Layout>` and
 the page calls `Layout::set_tool_enabled` / `move_tool`, which persist through `Session` and fix the
 open tool as one act. Three consequences, all of which bite:
 
-- **The handle is weak and must not be read while the page is constructed.** `settings::open` is
-  reached from a click listener that has `Layout` leased; a read there panics at runtime with no
+- **The handle is weak and must not be read while the page is constructed.** `settings::page` is
+  called from inside `Layout::show_settings`, with `Layout` leased; a read there panics at runtime with no
   compile error. `gpui-component-recipes` has the general form.
-- **A change must `cx.refresh_windows()`.** The control lives in the dialog layer, a different
-  entity, so `cx.notify()` on `Layout` repaints the sidebar and leaves the row the user just pressed
-  showing its old value. `Layout::tool_list_changed` does it; `QuickNav::edit` does the same for the
+- **A change must `cx.refresh_windows()`.** It was written when the page lived in the dialog layer,
+  where `cx.notify()` on `Layout` left the row the user just pressed showing its old value; the page
+  is inside the pane now, but the refresh stays because a global-backed control has no entity to
+  notify at all. `Layout::tool_list_changed` does it; `QuickNav::edit` does the same for the
   same reason.
 - **A row is built by hand, not by `SettingField`.** A `SettingItem` is a label with a control beside
   it and no way to reach the row, so it can carry a switch but not a drag handle, a drop target or a
@@ -50,11 +51,10 @@ open tool as one act. Three consequences, all of which bite:
   row — the primitives the library's dock tab bar uses) **plus** move-up/move-down buttons, which
   are the keyboard path a drag has none of. Ship both; the buttons are not a fallback.
 
-**Enter does not press a button in this dialog; Space does.** `Button` is a tab stop and gpui
-synthesizes a click from either key on a focused element, but `Dialog` binds `enter` to
-`ConfirmDialog` in its own key context and the default `on_ok` returns `true`, which closes the
-card. That is true of every control in the Settings dialog and always has been — do not "fix" it
-from inside a page.
+**Settings is a page of the main pane, not a dialog.** `Layout::show_settings` swaps the pane to
+it and `Layout::activate` swaps it back; `settings::open` is only the menu bar item's way in. Being
+inside the pane puts it inside the `Dodo` key context, so `Esc` in normal mode closes it (that is
+`Layout::leave_insert_mode`) and the pane's chords keep working while it is open.
 
 The rules themselves are nowhere near `settings.rs`: `session::models::features` is pure and holds
 all of them, including the floor of one visible tool. Put a new rule there, not in the page.

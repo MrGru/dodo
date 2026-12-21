@@ -444,7 +444,7 @@ An input is the only control in this dialog wide enough to break its own row.
 `SettingItem::render_item` then lays the row out as `h_flex().justify_between().gap_3()` with the
 label column at `flex_1().max_w_3_5()` and the control in a bare `div().id("field")` that **nothing
 shrinks**. So the row needs `256 + 12 + 0.6 * row` to hold both, and dodo's rows are 494px wide:
-at `DIALOG_WIDTH` the input is laid out at x=524.5 with width 256, reaching 780.5px inside a 726px
+in the old 760px Settings dialog the input was laid out at x=524.5 with width 256, reaching 780.5px inside a 726px
 panel — outside the card, where it is clipped. That shipped in the Quick navigation page's first
 round and is what `settings::input_item` now prevents; `settings::row_layout` measures both halves
 against a real frame.

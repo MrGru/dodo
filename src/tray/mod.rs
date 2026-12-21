@@ -430,15 +430,15 @@ fn show_window(cx: &mut App) -> Option<Task<gpui_kit::Result<()>>> {
     Some(crate::open_main_window(cx))
 }
 
-/// Shows the window, then opens the Settings dialog inside it.
+/// Shows the window, then opens the Settings page inside it.
 ///
-/// The dialog is an in-window layer, not an OS window, so it needs a window to
-/// live in first — and after a close there may not be one.
+/// The page is part of the main window, not an OS window of its own, so it
+/// needs a window to live in first — and after a close there may not be one.
 fn open_settings(cx: &mut App) {
     after_window(cx, show_settings);
 }
 
-/// Opens the Settings dialog in the window [`open_settings`] has just shown.
+/// Opens the Settings page in the window [`open_settings`] has just shown.
 fn show_settings(cx: &mut App) {
     let Some((layout, window)) = Layout::main_window(cx) else {
         return;

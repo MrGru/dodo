@@ -3,7 +3,9 @@
 //! A vim-shaped idea. While **no input is focused**, `Cmd+V` / `Ctrl+V` — or
 //! plain `p` — reads the clipboard, works out what the text is, and jumps to the
 //! tool that handles it with the text already loaded. `Esc` inside an input
-//! leaves it, which is how you get back to that mode.
+//! leaves it, which is how you get back to that mode. `Cmd`/`Ctrl`+`K` opens
+//! the Spotlight instead (`layout::spotlight`), which shows the same answer as
+//! a row before anything moves.
 //!
 //! The judgement lives in [`models::detect`] and is a pure function; this file
 //! is only the wiring: the global that holds the settings, the two key bindings,
@@ -99,7 +101,7 @@ pub const NORMAL_MODE: &str = "Dodo && !Input";
 /// last one in a burst ever reaches the disk.
 const SAVE_DELAY: Duration = Duration::from_millis(600);
 
-actions!(dodo, [QuickNavigate, LeaveInsertMode]);
+actions!(dodo, [QuickNavigate, LeaveInsertMode, OpenSpotlight]);
 
 /// The live quick-navigation settings: what is saved, the patterns compiled
 /// from it, and the seam onto the file.
@@ -249,12 +251,15 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-v", QuickNavigate, Some(NORMAL_MODE)),
         // vim's own key for the same act.
         KeyBinding::new("p", QuickNavigate, Some(NORMAL_MODE)),
-        // The omnibar's chord. Unlike the three above it is not under
-        // `NORMAL_MODE`: it takes no text, so it is as safe with an input
-        // focused as `Cmd+1` is, and "jump" is wanted most mid-edit. Nothing
-        // else in dodo or the library binds `K` with a modifier.
-        KeyBinding::new("cmd-k", QuickNavigate, Some(KEY_CONTEXT)),
-        KeyBinding::new("ctrl-k", QuickNavigate, Some(KEY_CONTEXT)),
+        // The omnibar's chord, which opens the Spotlight rather than jumping
+        // straight away: the overlay shows what the clipboard was recognised
+        // as before anything moves, and lists the tools beside it. Unlike the
+        // three above it is not under `NORMAL_MODE`: it takes no text, so it
+        // is as safe with an input focused as `Cmd+1` is, and "jump" is wanted
+        // most mid-edit. Nothing else in dodo or the library binds `K` with a
+        // modifier.
+        KeyBinding::new("cmd-k", OpenSpotlight, Some(KEY_CONTEXT)),
+        KeyBinding::new("ctrl-k", OpenSpotlight, Some(KEY_CONTEXT)),
         // Deliberately *not* under `NORMAL_MODE`: this is the way back into it,
         // so it has to fire while an input is focused.
         KeyBinding::new("escape", LeaveInsertMode, Some(KEY_CONTEXT)),

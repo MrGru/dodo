@@ -21,6 +21,9 @@ pub enum Text {
     LanguageDescription,
     Theme,
     ThemeDescription,
+    /// A theme swatch's subtitle: which mode the theme is.
+    ThemeDark,
+    ThemeLight,
     FontSize,
     FontSizeDescription,
     BorderRadius,

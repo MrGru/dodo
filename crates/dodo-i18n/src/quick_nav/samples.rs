@@ -3,7 +3,7 @@
 //! `samples!` also emits an exhaustive `match` over [`Text`], so a variant
 //! with no entry here is a compile error.
 
-use crate::tests::{DETAIL, NUMBER, NUMBER_TEXT, Sample, plain, with};
+use crate::tests::{DETAIL, NUMBER, NUMBER_TEXT, Sample, plain, term, with};
 
 use super::Text;
 
@@ -19,4 +19,12 @@ samples! {
     with StoreError(DETAIL.into()) [DETAIL];
     plain StoreMissingVersion;
     with StoreUnsupportedVersion { found: 9, understood: 1 } ["9", "1"];
+    plain KindCurl;
+    plain KindDatabaseUri;
+    term KindJwt;
+    term KindJson;
+    plain KindBase64;
+    plain KindMermaid;
+    with OpenIn { kind: DETAIL.into(), tool: "Toolname".into() } [DETAIL, "Toolname"];
+    plain SpotlightNoMatch;
 }

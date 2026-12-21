@@ -32,5 +32,15 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
                  dodo dùng giá trị mặc định và giữ nguyên tệp."
         )
         .into(),
+        Text::KindCurl => "lệnh cURL".into(),
+        Text::KindDatabaseUri => "URI cơ sở dữ liệu".into(),
+        Text::KindJwt => "JWT".into(),
+        Text::KindJson => "JSON".into(),
+        Text::KindBase64 => "văn bản Base64".into(),
+        Text::KindMermaid => "sơ đồ Mermaid".into(),
+        Text::OpenIn { kind, tool } => format!("Mở {kind} trong {tool}").into(),
+        Text::SpotlightNoMatch => {
+            "Không có công cụ nào khớp, và đây không phải định dạng dodo nhận ra.".into()
+        }
     }
 }

@@ -6,6 +6,7 @@ use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::appearance::{Swatch, swatches};
 use super::general::StartupStatus;
 use super::pages::pages;
 use super::search::{SearchDelegate, Setting};
@@ -23,6 +24,10 @@ use crate::layout::Layout;
 /// why the always-visible query input must not depend on the overlay path.
 const RESULTS_HEIGHT: f32 = 232.;
 
+/// The widest the search box grows. On a wide pane a full-width query field is
+/// a long empty bar; this is about the width of the result rows' text.
+const SEARCH_MAX_WIDTH: f32 = 520.;
+
 /// Height of the search box with no results under it.
 ///
 /// The library draws the query input at `h_8` — 2rem, so it tracks the font
@@ -32,8 +37,8 @@ fn collapsed_height(window: &Window) -> Pixels {
     window.rem_size() * 2. + px(3.)
 }
 
-/// The dialog body: the search box and result list above the library's own
-/// settings panel.
+/// The Settings page: the search box and result list above the library's own
+/// settings panel, filling the main pane.
 pub(super) struct SettingsView {
     search: Entity<ListState<SearchDelegate>>,
     /// The pane the Features page edits. See [`open`] for why it is weak.
@@ -50,6 +55,8 @@ pub(super) struct SettingsView {
     highlight: Option<Setting>,
     /// This field-local snapshot keeps the OS reader out of render.
     start_with_os: Rc<Cell<StartupStatus>>,
+    /// The theme cards' colours, resolved once per open rather than per frame.
+    swatches: Rc<[Swatch]>,
 }
 
 impl SettingsView {
@@ -99,6 +106,7 @@ impl SettingsView {
             nonce: 0,
             highlight: None,
             start_with_os,
+            swatches: swatches(cx),
         }
     }
 
@@ -142,7 +150,7 @@ impl SettingsView {
     }
 
     /// Escape with results showing dismisses them; Escape with an empty query
-    /// propagates, letting the input, the list and finally the dialog handle it
+    /// propagates, letting the input, the list and finally the pane handle it
     /// as before.
     fn dismiss_results(
         &mut self,
@@ -182,47 +190,55 @@ impl Render for SettingsView {
         v_flex()
             .key_context(SEARCH_CONTEXT)
             .on_action(cx.listener(Self::dismiss_results))
-            .w_full()
-            .h(px(440.))
-            .gap_2()
+            .size_full()
             .child(
-                // The slot the search box occupies in the layout. It never grows:
-                // it always reserves just the collapsed height, so the settings
-                // panel below never moves.
                 div()
-                    .relative()
                     .w_full()
                     .flex_none()
-                    .h(collapsed)
-                    .map(|slot| {
-                        if searching {
-                            // Expanded: the result list floats over the panel.
-                            // `deferred` paints after the rest of the dialog,
-                            // which puts the results on top of the panel; `left_0`
-                            // + `right_0` size the box from the slot's own edges,
-                            // so the input inside it gets a real width to lay text
-                            // out in.
-                            slot.child(
-                                deferred(
-                                    search_box
-                                        .absolute()
-                                        .top_0()
-                                        .left_0()
-                                        .right_0()
-                                        .h(px(RESULTS_HEIGHT)),
-                                )
-                                .with_priority(1),
-                            )
-                        } else {
-                            // Collapsed: just the query input, drawn in normal
-                            // layout flow. Keeping the always-visible box out of
-                            // the `deferred` overlay is what the gpui-kit 0.6
-                            // migration needed — the overlay path stopped
-                            // painting it then, so the box does not depend on
-                            // it to appear at rest.
-                            slot.child(search_box.size_full())
-                        }
-                    }),
+                    .px_4()
+                    .py_3()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        // The slot the search box occupies in the layout. It never grows:
+                        // it always reserves just the collapsed height, so the settings
+                        // panel below never moves.
+                        div()
+                            .relative()
+                            .w_full()
+                            .max_w(px(SEARCH_MAX_WIDTH))
+                            .flex_none()
+                            .h(collapsed)
+                            .map(|slot| {
+                                if searching {
+                                    // Expanded: the result list floats over the panel.
+                                    // `deferred` paints after the rest of the page,
+                                    // which puts the results on top of the panel; `left_0`
+                                    // + `right_0` size the box from the slot's own edges,
+                                    // so the input inside it gets a real width to lay text
+                                    // out in.
+                                    slot.child(
+                                        deferred(
+                                            search_box
+                                                .absolute()
+                                                .top_0()
+                                                .left_0()
+                                                .right_0()
+                                                .h(px(RESULTS_HEIGHT)),
+                                        )
+                                        .with_priority(1),
+                                    )
+                                } else {
+                                    // Collapsed: just the query input, drawn in normal
+                                    // layout flow. Keeping the always-visible box out of
+                                    // the `deferred` overlay is what the gpui-kit 0.6
+                                    // migration needed — the overlay path stopped
+                                    // painting it then, so the box does not depend on
+                                    // it to appear at rest.
+                                    slot.child(search_box.size_full())
+                                }
+                            }),
+                    ),
             )
             .child(
                 div().flex_1().min_h_0().child(
@@ -237,6 +253,7 @@ impl Render for SettingsView {
                             &self.layout,
                             self.highlight,
                             self.start_with_os.clone(),
+                            self.swatches.clone(),
                             cx,
                         )),
                 ),

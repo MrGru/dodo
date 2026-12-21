@@ -21,7 +21,7 @@ pub(super) fn quick_nav_page(highlight: Option<Setting>, cx: &App) -> SettingPag
     let title = t(shell::Text::QuickNavigation, cx);
     let lit = |setting: Setting| highlight == Some(setting);
 
-    let mut group = SettingGroup::new().title(title.clone()).item(
+    let mut group = SettingGroup::new().item(
         SettingItem::new(
             t(shell::Text::QuickNavEnabled, cx),
             highlighted(
@@ -112,10 +112,12 @@ pub(super) fn input_item(title: SharedString, field: SettingField<SharedString>)
 /// column at `max_w_3_5` and lets it grow into whatever the 256px control
 /// leaves, but nothing shrinks the control, so a row narrower than
 /// `256 + gap + 0.6 * row` cannot hold both and the input is laid out past the
-/// row's right edge, where the dialog clips it. At [`super::DIALOG_WIDTH`] each row is 494px and the input
-/// lands 70px outside — the regression the stacked layout fixes. The library
-/// reaches for the same stacked layout by itself, but only once the whole panel
-/// has dropped to 480px. `row_layout` measures both halves of that.
+/// row's right edge, where it is clipped. In the 760px dialog Settings used to
+/// be, each row was 494px and the input landed 70px outside — the regression
+/// the stacked layout fixes — and the narrowest window gives the full-pane page
+/// rows no wider. The library reaches for the same stacked layout by itself,
+/// but only once the whole panel has dropped to 480px. `row_layout` measures
+/// both halves of that.
 fn pattern_field(detector: Detector) -> SettingField<SharedString> {
     SettingField::input(
         move |cx: &App| QuickNav::pattern(detector, cx).into(),
