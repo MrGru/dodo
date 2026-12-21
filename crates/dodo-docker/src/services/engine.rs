@@ -27,13 +27,14 @@ use serde::Serialize;
 use tokio::runtime::Runtime;
 
 use crate::models::container::{Container, clean_name, compose_project};
+use crate::models::engine::EngineInfo;
 use crate::models::image::{Image, split_repo_tag};
 use crate::models::inspect::{InspectDetail, InspectKind};
 use crate::models::logs::{LogLine, LogStream, lines_from_frames, tail};
 use crate::models::network::Network;
 use crate::models::port::PortMapping;
 use crate::models::running::RunningContainer;
-use crate::models::stats::{CpuSample, cpu_percent};
+use crate::models::stats::{CpuSample, Usage, cpu_percent, memory_in_use};
 use crate::models::status::ContainerStatus;
 use crate::models::time::parse_rfc3339_to_unix;
 use crate::models::usage::{ContainerUsage, ContainerUsageEntry};
@@ -312,26 +313,55 @@ impl DockerEngine for BollardEngine {
         })
     }
 
-    fn cpu_percent(&self, id: &str) -> Result<Option<f64>, DockerError> {
+    fn usage(&self, id: &str) -> Result<Usage, DockerError> {
         self.block_on(async {
             let docker = connect()?;
             // Cumulative counters make a percentage a delta between two frames.
             // The streaming endpoint gives frames ~1s apart; two is enough and
-            // works whether or not the daemon fills its own `precpu` block.
+            // works whether or not the daemon fills its own `precpu` block. The
+            // memory figure is a gauge, so the later frame alone carries it.
             let options = StatsOptionsBuilder::new().stream(true).build();
             let mut stream = Box::pin(docker.stats(id, Some(options)));
 
             let Some(first) = next_frame(&mut stream).await? else {
-                return Ok(None);
+                return Ok(Usage::default());
             };
             let Some(second) = next_frame(&mut stream).await? else {
-                return Ok(None);
+                return Ok(Usage::default());
             };
 
-            match (cpu_sample(&first), cpu_sample(&second)) {
-                (Some(earlier), Some(later)) => Ok(cpu_percent(earlier, later)),
-                _ => Ok(None),
-            }
+            let cpu_percent = match (cpu_sample(&first), cpu_sample(&second)) {
+                (Some(earlier), Some(later)) => cpu_percent(earlier, later),
+                _ => None,
+            };
+            let memory_bytes = second
+                .memory_stats
+                .as_ref()
+                .and_then(|memory| memory_in_use(memory.usage, memory.stats.as_ref()));
+            Ok(Usage {
+                cpu_percent,
+                memory_bytes,
+            })
+        })
+    }
+
+    fn engine_info(&self) -> Result<EngineInfo, DockerError> {
+        self.block_on(async {
+            let docker = connect()?;
+            let version = docker.version().await.map_err(unreachable)?;
+            let platform = version
+                .platform
+                .as_ref()
+                .map(|platform| platform.name.as_str());
+            let components = version
+                .components
+                .iter()
+                .flatten()
+                .map(|component| component.name.as_str());
+            Ok(EngineInfo::from_names(
+                platform.into_iter().chain(components),
+                version.version.as_deref(),
+            ))
         })
     }
 
@@ -690,6 +720,7 @@ fn row_from_summary(summary: &ContainerSummary) -> Container {
         compose_project,
         started_at: None,
         cpu_percent: None,
+        memory_bytes: None,
     }
 }
 

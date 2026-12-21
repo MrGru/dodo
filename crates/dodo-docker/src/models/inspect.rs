@@ -70,6 +70,11 @@ pub struct InspectDetail {
     pub fields: Vec<InspectField>,
     /// The whole inspect response, pretty-printed.
     pub json: String,
+    /// A container's environment, `Config.Env` split at the first `=` into
+    /// name and value, in the engine's order — the drawer's Env tab. Empty for
+    /// the other three kinds. Nothing new is exposed: every pair is already in
+    /// [`json`](Self::json).
+    pub env: Vec<(String, String)>,
 }
 
 impl InspectDetail {
@@ -85,8 +90,28 @@ impl InspectDetail {
             title: title(kind, value),
             fields,
             json: serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string()),
+            env: match kind {
+                InspectKind::Container => env(value),
+                _ => Vec::new(),
+            },
         }
     }
+}
+
+/// `Config.Env` as name/value pairs. An entry with no `=` is a name with an
+/// empty value — the engine allows it, and dropping it would hide a variable.
+fn env(value: &Value) -> Vec<(String, String)> {
+    value
+        .pointer("/Config/Env")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|entry| match entry.split_once('=') {
+            Some((name, value)) => (name.to_string(), value.to_string()),
+            None => (entry.to_string(), String::new()),
+        })
+        .collect()
 }
 
 /// The resource's own name as the panel header shows it.
@@ -564,6 +589,32 @@ mod tests {
             "unless-stopped"
         );
         assert_eq!(text(&detail, docker::Text::Networks), "app_default");
+    }
+
+    #[test]
+    fn a_containers_env_splits_at_the_first_equals_only() {
+        let mut value = container();
+        value["Config"]["Env"] = json!(["TZ=Asia/Ho_Chi_Minh", "URL=a=b", "BARE"]);
+        let detail = InspectDetail::from_value(InspectKind::Container, &value);
+        assert_eq!(
+            detail.env,
+            vec![
+                ("TZ".to_string(), "Asia/Ho_Chi_Minh".to_string()),
+                ("URL".to_string(), "a=b".to_string()),
+                ("BARE".to_string(), String::new()),
+            ]
+        );
+        // No Env at all, or another kind: an empty list, not a failure.
+        assert!(
+            InspectDetail::from_value(InspectKind::Container, &container())
+                .env
+                .is_empty()
+        );
+        assert!(
+            InspectDetail::from_value(InspectKind::Volume, &value)
+                .env
+                .is_empty()
+        );
     }
 
     #[test]

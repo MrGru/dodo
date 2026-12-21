@@ -20,14 +20,13 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, div,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
 };
 
 use crate::POLL_INTERVAL;
 use crate::app_icon::AppIcon;
 use crate::components::skeleton::loading_skeleton;
 use crate::components::status_badge::status_badge;
-use crate::components::toolbar::toolbar;
 use crate::i18n::{docker, t};
 use crate::models::runtime::{RuntimeInfo, RuntimeKind, RuntimeStatus};
 use crate::services::runtime::{RuntimeError, RuntimeService, default_runtime_service};
@@ -183,33 +182,31 @@ impl RuntimesView {
 
     // ---- Rendering -----------------------------------------------------------
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        toolbar(cx)
-            .child(
-                v_flex()
-                    .gap_0()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_medium()
-                            .child(t(docker::Text::Runtimes, cx)),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(t(docker::Text::RuntimesDescription, cx)),
-                    ),
-            )
-            .child(
-                Button::new("docker-runtimes-refresh")
-                    .small()
-                    .icon(AppIcon::Refresh)
-                    .label(t(docker::Text::Refresh, cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-            )
+    /// This page's half of the Docker toolbar row: Refresh. `DockerView` draws
+    /// the row beside its page switcher, whose segment already names the page.
+    pub fn toolbar_controls(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        Button::new("docker-runtimes-refresh")
+            .small()
+            .ghost()
+            .icon(AppIcon::Refresh)
+            .tooltip(t(docker::Text::Refresh, cx))
+            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
+            .into_any_element()
+    }
+
+    /// The line under the toolbar saying what this page is for — it is the one
+    /// page about the host machine rather than the connected engine.
+    fn render_intro(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .w_full()
+            .flex_shrink_0()
+            .px(px(14.))
+            .py_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(t(docker::Text::RuntimesDescription, cx))
     }
 
     fn render_action_banner(&self, message: SharedString, cx: &App) -> impl IntoElement {
@@ -343,12 +340,8 @@ impl Render for RuntimesView {
 
         v_flex()
             .size_full()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
             .overflow_hidden()
-            .bg(cx.theme().background)
-            .child(self.render_toolbar(cx))
+            .child(self.render_intro(cx))
             .when_some(action_error, |this, message| {
                 this.child(self.render_action_banner(message, cx))
             })

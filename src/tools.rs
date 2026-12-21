@@ -104,7 +104,7 @@ macro_rules! tools {
         /// item swaps the active view.
         ///
         /// Every tool is one flat row, Docker included: its four pages moved
-        /// onto the tab rail inside `DockerView` because a nested sidebar group
+        /// onto the page switcher inside `DockerView` because a nested sidebar group
         /// renders no children at all once the sidebar collapses to icons,
         /// which made those pages unreachable.
         ///
@@ -158,9 +158,8 @@ macro_rules! tools {
                 }
             }
 
-            /// The tool's own name — what the sidebar row reads. The main
-            /// pane's title goes through `layout::pane_title` instead, because
-            /// Docker titles itself after the rail's selected page.
+            /// The tool's own name — what the sidebar row reads, and the main
+            /// pane's title through `layout::pane_title`.
             pub fn title(self) -> Str {
                 match self {
                     $( View::$name => $title.into(), )*
@@ -335,7 +334,7 @@ tools! {
         pastes: [Curl],
     }
 
-    /// One flat row like every other tool: its four pages are the rail inside
+    /// One flat row like every other tool: its pages are the switcher inside
     /// `DockerView`, not sidebar children.
     Docker {
         code: "docker",

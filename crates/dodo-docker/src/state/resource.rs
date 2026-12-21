@@ -162,6 +162,13 @@ impl<T: Searchable + Clone> ResourceState<T> {
     pub fn has_rows(&self) -> bool {
         !self.rows.is_empty()
     }
+
+    /// The count beside this page's segment; see [`loaded_count`].
+    ///
+    /// [`loaded_count`]: crate::state::containers::loaded_count
+    pub fn total(&self) -> Option<usize> {
+        crate::state::containers::loaded_count(&self.status, self.rows.len())
+    }
 }
 
 #[cfg(test)]

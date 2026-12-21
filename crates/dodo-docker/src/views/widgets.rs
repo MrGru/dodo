@@ -13,11 +13,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenu;
+use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex,
+};
 use gpui_kit::{
     App, ClickEvent, Context, Div, FocusHandle, InteractiveElement as _, ParentElement as _,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use crate::app_icon::AppIcon;
@@ -26,8 +29,67 @@ use crate::{DockerContextDelete, DockerContextInspect};
 
 /// A header cell: a `div` carrying the caption, truncating if the column is
 /// squeezed. The caller sets the width.
+///
+/// The caption is upper-cased here, at the view, because gpui has no
+/// `text-transform`: the catalogue keeps the sentence-case word (it is also a
+/// filter-popover heading and an inspect label), and `to_uppercase` is
+/// Unicode-aware, so a Vietnamese caption upper-cases correctly too.
 pub fn header_cell(label: SharedString) -> Div {
-    div().truncate().child(label)
+    div()
+        .truncate()
+        .child(SharedString::from(label.to_uppercase()))
+}
+
+/// The table header row's frame, shared by every page so the four tables read
+/// as one design: the sidebar surface, a bottom rule, small semibold muted
+/// captions. The caller adds the cells (and the minimum width, where its table
+/// scrolls sideways below one).
+pub fn table_header(cx: &App) -> Div {
+    h_flex()
+        .w_full()
+        .flex_shrink_0()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().sidebar)
+        .text_size(px(10.5))
+        .font_semibold()
+        .text_color(cx.theme().muted_foreground)
+}
+
+/// A segmented control — the redesign's pill-in-a-track switch — over `items`,
+/// each a label with an optional count drawn after it, monospaced and dimmed.
+/// `on_click` receives the clicked index. The Docker page switcher and the
+/// Containers run-state filter are both this.
+pub fn segmented(
+    id: &'static str,
+    items: impl IntoIterator<Item = (SharedString, Option<usize>)>,
+    selected: usize,
+    on_click: impl Fn(&usize, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> TabBar {
+    let mono = cx.theme().mono_font_family.clone();
+    TabBar::new(id)
+        .segmented()
+        .small()
+        .selected_index(selected)
+        .children(items.into_iter().map(|(label, count)| {
+            let tab = Tab::new().label(label);
+            match count {
+                Some(count) => tab.suffix(
+                    div()
+                        .font_family(mono.clone())
+                        .text_size(px(11.))
+                        .opacity(0.65)
+                        .child(SharedString::from(count.to_string())),
+                ),
+                None => tab,
+            }
+        }))
+        .on_click(on_click)
 }
 
 /// A row's identifying cell — Name on Containers, Networks and Volumes,

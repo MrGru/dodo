@@ -201,4 +201,27 @@ pub enum Text {
     RuntimeStopping,
     RuntimeBinaryNotFound,
     RuntimeActionUnsupported,
+
+    // ---- The redesigned screen: toolbar segments, CPU / Mem, the drawer ----
+    /// The run-state segment's first option: no run-state narrowing.
+    FilterAll,
+    /// The run-state segment's last option: every container not running.
+    FilterStopped,
+    /// The engine tag when the socket is Podman's. A product name.
+    Podman,
+    /// The combined live-usage column header.
+    ColumnCpuMem,
+    /// The drawer's log tab.
+    TabLogs,
+    /// The drawer's environment-variable tab.
+    TabEnv,
+    NoEnv,
+    /// The drawer with no container picked yet.
+    SelectContainer,
+    ClosePanel,
+    /// The status bar's container summary.
+    RunCounts {
+        running: usize,
+        stopped: usize,
+    },
 }

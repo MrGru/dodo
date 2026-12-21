@@ -64,10 +64,12 @@ use std::sync::Arc;
 
 use crate::i18n::{Str, docker};
 use crate::models::container::Container;
+use crate::models::engine::EngineInfo;
 use crate::models::image::Image;
 use crate::models::inspect::InspectDetail;
 use crate::models::logs::LogLine;
 use crate::models::network::Network;
+use crate::models::stats::Usage;
 use crate::models::usage::ContainerUsage;
 use crate::models::volume::Volume;
 
@@ -109,11 +111,15 @@ pub trait DockerEngine: Send + Sync + 'static {
     /// which is measured separately and per row.
     fn list_containers(&self) -> Result<Vec<Container>, DockerError>;
 
-    /// The current CPU busy-percent for one container, or `None` when it cannot
-    /// be measured (the container stopped, or the engine gave an incomplete
-    /// sample). Measured from two stats frames, so this call takes about a
-    /// second.
-    fn cpu_percent(&self, id: &str) -> Result<Option<f64>, DockerError>;
+    /// The current CPU busy-percent and memory in use for one container, each
+    /// `None` when it cannot be measured (the container stopped, or the engine
+    /// gave an incomplete sample). Measured from two stats frames, so this call
+    /// takes about a second.
+    fn usage(&self, id: &str) -> Result<Usage, DockerError>;
+
+    /// Which engine answers, and the version it reports. One cheap call; the
+    /// Containers page asks it once per successful load until it has an answer.
+    fn engine_info(&self) -> Result<EngineInfo, DockerError>;
 
     fn start(&self, id: &str) -> Result<(), DockerError>;
     fn stop(&self, id: &str) -> Result<(), DockerError>;

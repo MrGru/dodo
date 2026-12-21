@@ -187,5 +187,19 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::RuntimeActionUnsupported => {
                 "Thao tác này không khả dụng cho runtime này.".into()
             }
+        Text::FilterAll => "Tất cả".into(),
+        Text::FilterStopped => "Đã dừng".into(),
+        Text::Podman => "Podman".into(),
+        Text::ColumnCpuMem => "CPU / Bộ nhớ".into(),
+        Text::TabLogs => "Nhật ký".into(),
+        Text::TabEnv => "Môi trường".into(),
+        Text::NoEnv => "Không có biến môi trường.".into(),
+        Text::SelectContainer => {
+            "Chọn một container để xem nhật ký, chi tiết và biến môi trường.".into()
+        }
+        Text::ClosePanel => "Đóng bảng".into(),
+        Text::RunCounts { running, stopped } => {
+            format!("{running} đang chạy, {stopped} đã dừng").into()
+        }
     }
 }

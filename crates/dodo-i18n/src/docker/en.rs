@@ -167,5 +167,19 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
             "The required command-line tool could not be found on this machine.".into()
         }
         Text::RuntimeActionUnsupported => "This action isn't available for this runtime.".into(),
+        Text::FilterAll => "All".into(),
+        Text::FilterStopped => "Stopped".into(),
+        Text::Podman => "Podman".into(),
+        Text::ColumnCpuMem => "CPU / Mem".into(),
+        Text::TabLogs => "Logs".into(),
+        Text::TabEnv => "Env".into(),
+        Text::NoEnv => "No environment variables.".into(),
+        Text::SelectContainer => {
+            "Select a container to see its logs, inspect and environment.".into()
+        }
+        Text::ClosePanel => "Close panel".into(),
+        Text::RunCounts { running, stopped } => {
+            format!("{running} running, {stopped} stopped").into()
+        }
     }
 }

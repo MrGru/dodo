@@ -10,8 +10,10 @@
 //! holds ([`InspectDetail`](crate::models::inspect::InspectDetail) or a
 //! [`Vec<LogLine>`](crate::models::logs::LogLine)).
 //!
-//! [`DetailTabs`] is the other half: two independently-loaded slots and which of
-//! them is showing. Keeping it here — plain data, no GPUI — is what makes the
+//! [`DetailTabs`] is the other half: two independently-loaded slots and which
+//! tab is showing. There are three tabs over those two slots — Env is a view of
+//! the Inspect response (`Config.Env`), so it shares Inspect's slot and opening
+//! one after the other costs nothing. Keeping it here — plain data, no GPUI — is what makes the
 //! rule that matters testable without a daemon or a window: *switching tabs
 //! fetches only what has never been fetched*, so inspecting a container never
 //! pulls its logs and going back to a tab already loaded hits nothing.
@@ -33,12 +35,14 @@ pub enum DetailStatus<T> {
 
 /// Which surface of a detail dialog is showing.
 ///
-/// A container has both; the other three resource types have Inspect alone, and
-/// [`DetailTab::all_for`] is the single place that says so.
+/// A container has all three; the other three resource types have Inspect
+/// alone, and [`DetailTab::all_for`] is the single place that says so.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DetailTab {
     Inspect,
     Logs,
+    /// The container's environment, read off the Inspect response.
+    Env,
 }
 
 impl DetailTab {
@@ -47,24 +51,35 @@ impl DetailTab {
     /// logs are only fetched if the user actually asks for them.
     pub const DEFAULT: DetailTab = DetailTab::Inspect;
 
-    /// The tabs a dialog on `kind` offers, in strip order. Only a container has
-    /// a second one — the other three return a single tab, which the view draws
-    /// as *no* strip at all rather than a one-tab strip that reads as a mistake.
+    /// The tabs a surface on `kind` offers, in strip order. A container's are
+    /// the Containers drawer's, Logs first because that is what a drawer opened
+    /// beside a running list is most often for. The other three return a single
+    /// tab, which the view draws as *no* strip at all rather than a one-tab
+    /// strip that reads as a mistake.
     pub fn all_for(kind: InspectKind) -> &'static [DetailTab] {
         match kind {
-            InspectKind::Container => &[DetailTab::Inspect, DetailTab::Logs],
+            InspectKind::Container => &[DetailTab::Logs, DetailTab::Inspect, DetailTab::Env],
             InspectKind::Image | InspectKind::Volume | InspectKind::Network => {
                 &[DetailTab::Inspect]
             }
         }
     }
 
-    /// The tab's label. Both strings predate the tabs — they were the two
-    /// separately-opened overlays' titles — so nothing new is translated here.
+    /// The tab's label: a noun, as a tab reads, rather than the context menu's
+    /// "View Logs" verb.
     pub fn label(self) -> Str {
         match self {
             DetailTab::Inspect => docker::Text::Inspect.into(),
-            DetailTab::Logs => docker::Text::ViewLogs.into(),
+            DetailTab::Logs => docker::Text::TabLogs.into(),
+            DetailTab::Env => docker::Text::TabEnv.into(),
+        }
+    }
+
+    /// The slot a tab's content lives in: Env is a view of the Inspect fetch.
+    pub fn fetches(self) -> DetailTab {
+        match self {
+            DetailTab::Env => DetailTab::Inspect,
+            tab => tab,
         }
     }
 }
@@ -100,9 +115,9 @@ impl<I, L> DetailTabs<I, L> {
 
     /// Whether `tab` has ever been fetched — loaded, loading or failed.
     pub fn is_loaded(&self, tab: DetailTab) -> bool {
-        match tab {
-            DetailTab::Inspect => self.inspect.is_some(),
+        match tab.fetches() {
             DetailTab::Logs => self.logs.is_some(),
+            _ => self.inspect.is_some(),
         }
     }
 
@@ -117,10 +132,17 @@ impl<I, L> DetailTabs<I, L> {
     /// both the first fetch and the Refresh/Retry, and it touches only that tab
     /// so refreshing Inspect never throws away logs already on screen.
     pub fn begin_load(&mut self, tab: DetailTab) {
-        match tab {
-            DetailTab::Inspect => self.inspect = Some(DetailStatus::Loading),
+        match tab.fetches() {
             DetailTab::Logs => self.logs = Some(DetailStatus::Loading),
+            _ => self.inspect = Some(DetailStatus::Loading),
         }
+    }
+
+    /// Forgets everything fetched, keeping the active tab: the drawer moving to
+    /// another container, whose content is all still to fetch.
+    pub fn reset(&mut self) {
+        self.inspect = None;
+        self.logs = None;
     }
 
     pub fn set_inspect(&mut self, status: DetailStatus<I>) {
@@ -258,7 +280,7 @@ mod tests {
     fn only_a_container_gets_a_tab_strip() {
         assert_eq!(
             DetailTab::all_for(InspectKind::Container),
-            &[DetailTab::Inspect, DetailTab::Logs]
+            &[DetailTab::Logs, DetailTab::Inspect, DetailTab::Env]
         );
         for kind in [
             InspectKind::Image,
@@ -274,8 +296,35 @@ mod tests {
     }
 
     #[test]
-    fn each_tab_labels_itself_with_an_existing_string() {
+    fn each_tab_labels_itself() {
         assert_eq!(DetailTab::Inspect.label(), docker::Text::Inspect.into());
-        assert_eq!(DetailTab::Logs.label(), docker::Text::ViewLogs.into());
+        assert_eq!(DetailTab::Logs.label(), docker::Text::TabLogs.into());
+        assert_eq!(DetailTab::Env.label(), docker::Text::TabEnv.into());
+    }
+
+    #[test]
+    fn env_is_read_off_the_inspect_fetch() {
+        let mut tabs = tabs();
+        // Env has never been fetched, and fetching it fills Inspect's slot…
+        assert!(tabs.activate(DetailTab::Env));
+        tabs.begin_load(DetailTab::Env);
+        assert!(is_loading(tabs.inspect()));
+        tabs.set_inspect(DetailStatus::Ready("{}"));
+        // …so Inspect then costs nothing, and neither does Env again.
+        assert!(!tabs.activate(DetailTab::Inspect));
+        assert!(!tabs.activate(DetailTab::Env));
+        assert!(tabs.logs().is_none());
+    }
+
+    #[test]
+    fn reset_forgets_every_fetch_but_keeps_the_tab() {
+        let mut tabs = tabs();
+        tabs.activate(DetailTab::Logs);
+        tabs.set_logs(DetailStatus::Ready(vec!["line"]));
+        tabs.set_inspect(DetailStatus::Ready("{}"));
+        tabs.reset();
+        assert_eq!(tabs.active(), DetailTab::Logs);
+        assert!(!tabs.is_loaded(DetailTab::Logs));
+        assert!(!tabs.is_loaded(DetailTab::Inspect));
     }
 }

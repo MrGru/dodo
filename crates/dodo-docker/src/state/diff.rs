@@ -4,10 +4,10 @@
 //! Two things make that possible and both are plain data, so they live here and
 //! are unit-tested without GPUI:
 //!
-//! - [`carry_cpu`] forward-fills each surviving container's last CPU reading onto
-//!   a freshly-listed set. `list_containers` always reports `cpu_percent: None`
-//!   (the value is measured separately, per row), so without this every poll
-//!   would flash the CPU column back to a dash until the sweep refilled it.
+//! - [`carry_cpu`] forward-fills each surviving container's last CPU and memory
+//!   reading onto a freshly-listed set. `list_containers` always reports both as
+//!   `None` (they are measured separately, per row), so without this every poll
+//!   would flash the CPU / Mem column back to a dash until the sweep refilled it.
 //! - [`rows_changed`] reports whether a freshly-listed set differs from the one
 //!   on screen. A poll that changed nothing skips its `cx.notify()` — no
 //!   re-render, no wasted work — which is the whole point of diffing rather than
@@ -17,20 +17,21 @@ use std::collections::HashMap;
 
 use crate::models::container::Container;
 
-/// Forward-fills each incoming row's CPU percent from the current set, keyed by
+/// Forward-fills each incoming row's CPU percent and memory from the current set, keyed by
 /// id. A row with no match in the current set (a newly-appeared container) keeps
 /// its incoming value (`None`), so the sweep measures it fresh.
 pub fn carry_cpu(current: &[Container], incoming: &mut [Container]) {
     if current.is_empty() {
         return;
     }
-    let previous: HashMap<&str, Option<f64>> = current
+    let previous: HashMap<&str, (Option<f64>, Option<u64>)> = current
         .iter()
-        .map(|row| (row.id.as_str(), row.cpu_percent))
+        .map(|row| (row.id.as_str(), (row.cpu_percent, row.memory_bytes)))
         .collect();
     for row in incoming.iter_mut() {
-        if let Some(&cpu) = previous.get(row.id.as_str()) {
+        if let Some(&(cpu, memory)) = previous.get(row.id.as_str()) {
             row.cpu_percent = cpu;
+            row.memory_bytes = memory;
         }
     }
 }
@@ -58,6 +59,7 @@ mod tests {
             compose_project: None,
             started_at: None,
             cpu_percent: cpu,
+            memory_bytes: None,
         }
     }
 

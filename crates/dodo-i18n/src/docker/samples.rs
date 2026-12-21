@@ -143,4 +143,14 @@ samples! {
     plain RuntimeStopping;
     plain RuntimeBinaryNotFound;
     plain RuntimeActionUnsupported;
+    plain FilterAll;
+    plain FilterStopped;
+    term Podman;
+    plain ColumnCpuMem;
+    plain TabLogs;
+    plain TabEnv;
+    plain NoEnv;
+    plain SelectContainer;
+    plain ClosePanel;
+    with RunCounts { running: NUMBER, stopped: 7 } [NUMBER_TEXT, "7"];
 }

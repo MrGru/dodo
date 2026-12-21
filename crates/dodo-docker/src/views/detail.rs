@@ -1,13 +1,23 @@
-//! The read-only detail surface the four pages share: one **modal dialog** with
-//! an Inspect tab for every resource type and a Logs tab for containers.
+//! The read-only detail surface the four pages share: an Inspect surface for
+//! every resource type, plus Logs and Env for a container.
 //!
-//! # One dialog, opened by clicking a row's name
+//! # Two hosts for one view
 //!
-//! There is no per-row eye or logs icon any more. The row's identifying cell —
-//! Name on Containers, Networks and Volumes, Repository on Images — is the click
-//! target (see [`widgets::name_cell`](super::widgets::name_cell)), the row's
-//! activate key (`enter`) opens the same thing, and the right-click menus still
-//! offer Inspect and View Logs. All of those routes land here.
+//! [`DetailView`] is drawn in two places. Images, Volumes and Networks open it
+//! in a **modal dialog** ([`open`]), as below. Containers embed it as the
+//! **drawer** down the right of the page, beside the table it describes — the
+//! redesign's Logs / Inspect / Env inspector — and re-point it at whichever row
+//! is picked ([`DetailView::show`]) rather than building a new one, so the tab a
+//! user chose survives moving down the list. The view draws no frame of its
+//! own; each host supplies one.
+//!
+//! # How it is reached
+//!
+//! There is no per-row eye or logs icon. On Images, Volumes and Networks the
+//! row's identifying cell — Name, or Repository on Images — is the click target
+//! (see [`widgets::name_cell`](super::widgets::name_cell)); on Containers the
+//! whole row is, and it picks the row for the drawer. The row's activate key
+//! (`enter`) and the right-click menus' Inspect / View Logs land here too.
 //!
 //! # Why this is a `window.open_dialog`, and not an overlay in the page
 //!
@@ -41,11 +51,12 @@
 //! paints it. That also makes background polling harmless, since a poll notifies
 //! the page and never touches this.
 //!
-//! # Two tabs, fetched on demand
+//! # Tabs, fetched on demand
 //!
-//! [`DetailTabs`] holds one slot per tab, `None` until that tab is first shown.
-//! Switching tabs fetches only an unfetched slot, so inspecting a container does
-//! not pull its logs and flicking between tabs hits the engine once each. The
+//! [`DetailTabs`] holds one slot per fetch, `None` until a tab needing it is
+//! first shown (Env reads Inspect's). Switching tabs fetches only an unfetched
+//! slot, so reading a container's logs does not inspect it and flicking between
+//! tabs hits the engine once each. The
 //! rules are plain data and unit tested in
 //! [`state::detail`](crate::state::detail); this module is the tasks and
 //! the pixels.
@@ -62,7 +73,7 @@
 //!
 //! An Exec/terminal session is the same shape as Logs — a surface over a stream —
 //! but needs a *writable* bidirectional stream and a PTY, which is why it is
-//! still a stub. It would arrive as a third [`DetailTab`]. Live log following
+//! still a stub. It would arrive as another [`DetailTab`]. Live log following
 //! would arrive as a second mode on this view's task: keep the stream open and
 //! push each frame through
 //! [`lines_from_frames`](crate::models::logs::lines_from_frames) instead
@@ -80,7 +91,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Task, Window, div, px,
+    Styled as _, Task, Window, div, px, relative,
 };
 
 use crate::app_icon::AppIcon;
@@ -120,7 +131,7 @@ const PANEL_MARGIN: gpui_kit::Pixels = px(24.);
 /// [`Dialog`]: gpui_kit::component::dialog::Dialog
 const DIALOG_PADDING_X: gpui_kit::Pixels = px(32.);
 /// The width of the field-label column in the Details list.
-const LABEL_W: gpui_kit::Pixels = px(150.);
+const LABEL_W: gpui_kit::Pixels = px(120.);
 /// Right padding on the title row, clearing the [`Dialog`]'s own close button —
 /// which is absolutely positioned in the card's top-right corner.
 ///
@@ -154,14 +165,14 @@ impl DetailRequest {
         }
     }
 
-    /// A container dialog opening straight on Logs: the View Logs context-menu
-    /// item. The same dialog as [`DetailRequest::inspect`], one tab over.
-    pub fn logs(id: String, title: String) -> Self {
+    /// A container's drawer, on `tab`. Only a container has more than one tab,
+    /// so the kind is fixed here rather than trusted to a caller.
+    pub fn container(id: String, title: String, tab: DetailTab) -> Self {
         Self {
             kind: InspectKind::Container,
             id,
             title,
-            tab: DetailTab::Logs,
+            tab,
         }
     }
 }
@@ -195,11 +206,15 @@ pub fn open(
             // from its content — which left every `w_full` inside the body (the
             // section headings, the field rules, the JSON editor) collapsed to the
             // widest field value. `DialogContent` is a plain `w_full().flex_1()`.
-            .content(move |content, _, _| {
+            .content(move |content, _, cx| {
                 content.child(
                     div()
                         .w(card_w - DIALOG_PADDING_X)
                         .h(body_h)
+                        .overflow_hidden()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().border)
                         .child(view.clone()),
                 )
             })
@@ -265,8 +280,9 @@ fn render_title(view: &Entity<DetailView>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The icon that stands for a resource kind. The same four the Docker tab rail
-/// uses for its pages, so a dialog is recognisably about a container, an image,
+/// The icon that stands for a resource kind. The same four
+/// [`DockerPage::icon`](crate::views::DockerPage::icon)
+/// gives its pages, so a dialog is recognisably about a container, an image,
 /// a volume or a network.
 fn kind_icon(kind: InspectKind) -> AppIcon {
     match kind {
@@ -296,7 +312,7 @@ pub struct DetailView {
 }
 
 impl DetailView {
-    fn new(
+    pub fn new(
         engine: Arc<dyn DockerEngine>,
         request: DetailRequest,
         window: &mut Window,
@@ -321,6 +337,40 @@ impl DetailView {
         this
     }
 
+    /// Re-points the view at another resource of the same kind (the drawer
+    /// following the picked row), optionally switching tab. The same resource is
+    /// not refetched — only a tab change can happen then. A new one drops both
+    /// in-flight fetches, so a slow answer about the previous row can never land
+    /// on this one, and fetches only the tab on screen.
+    pub fn show(
+        &mut self,
+        id: String,
+        title: String,
+        tab: Option<DetailTab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if id == self.id {
+            if let Some(tab) = tab {
+                self.set_tab(tab, window, cx);
+            }
+            return;
+        }
+        self.id = id;
+        self.title = title;
+        self.inspect_task = None;
+        self.logs_task = None;
+        self.tabs.reset();
+        let tab = tab.unwrap_or(self.tabs.active());
+        self.tabs.activate(tab);
+        self.load(tab, window, cx);
+    }
+
+    /// The id of the resource on screen.
+    pub fn target(&self) -> &str {
+        &self.id
+    }
+
     /// Shows `tab`, fetching it only if it has never been fetched.
     fn set_tab(&mut self, tab: DetailTab, window: &mut Window, cx: &mut Context<Self>) {
         if self.tabs.activate(tab) {
@@ -332,7 +382,7 @@ impl DetailView {
     /// Re-fetches the tab on screen — the title row's Refresh, and the Retry a
     /// failed tab offers. Only the active tab, so refreshing Inspect never
     /// discards logs already read.
-    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.load(self.tabs.active(), window, cx);
     }
 
@@ -349,8 +399,9 @@ impl DetailView {
         let kind = self.kind;
         let id = self.id.clone();
 
-        let task = cx.spawn_in(window, async move |this, cx| match tab {
-            DetailTab::Inspect => {
+        let fetch = tab.fetches();
+        let task = cx.spawn_in(window, async move |this, cx| match fetch {
+            DetailTab::Inspect | DetailTab::Env => {
                 let result = cx
                     .background_executor()
                     .spawn(async move {
@@ -385,9 +436,9 @@ impl DetailView {
             }
         });
 
-        match tab {
-            DetailTab::Inspect => self.inspect_task = Some(task),
+        match fetch {
             DetailTab::Logs => self.logs_task = Some(task),
+            DetailTab::Inspect | DetailTab::Env => self.inspect_task = Some(task),
         }
     }
 
@@ -445,6 +496,11 @@ impl DetailView {
                 // notifying — but it is the same "nothing yet" as Loading.
                 Some(DetailStatus::Loading) | None => loading_skeleton(6, cx).into_any_element(),
             },
+            DetailTab::Env => match self.tabs.inspect() {
+                Some(DetailStatus::Ready(detail)) => render_env(&detail.env, cx),
+                Some(DetailStatus::Failed(error)) => detail_error(error.clone(), cx),
+                Some(DetailStatus::Loading) | None => loading_skeleton(6, cx).into_any_element(),
+            },
             DetailTab::Logs => match self.tabs.logs() {
                 Some(DetailStatus::Ready(lines)) => self.render_logs(lines, cx),
                 Some(DetailStatus::Failed(error)) => detail_error(error.clone(), cx),
@@ -500,10 +556,13 @@ impl DetailView {
                 // `w_full` on every scroll box: a scroll container sizes to its
                 // content otherwise, which leaves the field rows and the section
                 // rules stopping short of the card's edge.
+                // At most a little under half the body, so the JSON keeps
+                // room below it in the dialog and in a short stacked drawer
+                // alike.
                 div()
                     .id("docker-detail-fields")
                     .w_full()
-                    .max_h(px(240.))
+                    .max_h(relative(0.45))
                     .flex_shrink_0()
                     .overflow_y_scroll()
                     .child(v_flex().w_full().children(rows)),
@@ -534,22 +593,38 @@ impl DetailView {
             .into_any_element();
         }
 
+        // Line numbers are the tail's own, 1-based, in a muted gutter wide
+        // enough for the largest one so the text column never shifts.
+        let gutter = px(7. * (lines.len().to_string().len() as f32) + 4.);
         let rendered: Vec<AnyElement> = lines
             .iter()
-            .map(|line| {
+            .enumerate()
+            .map(|(index, line)| {
                 let color = match line.stream {
                     LogStream::Stdout => cx.theme().foreground,
                     LogStream::Stderr => cx.theme().danger,
                 };
-                div()
+                h_flex()
                     .w_full()
+                    .gap_3()
                     .px_3()
                     .py(px(1.))
-                    .text_color(color)
                     // A log line is not prose: it keeps its own spacing, and a
                     // long one scrolls rather than reflowing.
                     .whitespace_nowrap()
-                    .child(SharedString::from(line.text.clone()))
+                    .child(
+                        div()
+                            .w(gutter)
+                            .flex_shrink_0()
+                            .text_right()
+                            .text_color(cx.theme().muted_foreground.opacity(0.6))
+                            .child(SharedString::from((index + 1).to_string())),
+                    )
+                    .child(
+                        div()
+                            .text_color(color)
+                            .child(SharedString::from(line.text.clone())),
+                    )
                     .into_any_element()
             })
             .collect();
@@ -588,20 +663,13 @@ impl DetailView {
 impl Render for DetailView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tabs = self.render_tabs(cx);
-        v_flex()
-            .size_full()
-            .overflow_hidden()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
-            .children(tabs)
-            .child(
-                div()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.render_body(cx)),
-            )
+        v_flex().size_full().overflow_hidden().children(tabs).child(
+            div()
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .child(self.render_body(cx)),
+        )
     }
 }
 
@@ -609,6 +677,46 @@ impl Render for DetailView {
 /// behind it.
 fn detail_error(error: Str, cx: &App) -> AnyElement {
     error_state(t(docker::Text::DetailErrorTitle, cx), t(error, cx), cx).into_any_element()
+}
+
+/// A container's environment as a two-column list: the name muted, the value
+/// beside it, both monospaced; an empty environment says so.
+fn render_env(env: &[(String, String)], cx: &App) -> AnyElement {
+    if env.is_empty() {
+        return empty_state(AppIcon::File, t(docker::Text::NoEnv, cx), None, cx).into_any_element();
+    }
+    let rows = env.iter().map(|(name, value)| {
+        h_flex()
+            .w_full()
+            .items_start()
+            .gap_3()
+            .px_3()
+            .py_1p5()
+            .border_b_1()
+            .border_color(cx.theme().border.opacity(0.5))
+            .child(
+                div()
+                    .w(LABEL_W)
+                    .flex_shrink_0()
+                    .truncate()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(SharedString::from(name.clone())),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(SharedString::from(value.clone())),
+            )
+    });
+    div()
+        .id("docker-detail-env")
+        .size_full()
+        .overflow_y_scroll()
+        .text_xs()
+        .font_family(cx.theme().mono_font_family.clone())
+        .child(v_flex().w_full().children(rows))
+        .into_any_element()
 }
 
 /// A small heading over one section of the body.
@@ -650,7 +758,7 @@ mod tests {
             assert_eq!(request.kind, kind);
         }
 
-        let request = DetailRequest::logs("id".into(), "name".into());
+        let request = DetailRequest::container("id".into(), "name".into(), DetailTab::Logs);
         assert_eq!(request.tab, DetailTab::Logs);
         // Only a container has logs, so the request hard-codes the kind rather
         // than trusting a caller with it.

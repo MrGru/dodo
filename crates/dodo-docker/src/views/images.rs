@@ -12,13 +12,11 @@
 
 use std::sync::Arc;
 
-use gpui_kit::component::button::{Button, ButtonVariant};
+use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogButtonProps;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
-use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
@@ -30,7 +28,6 @@ use crate::app_icon::AppIcon;
 use crate::components::search_bar::search_bar;
 use crate::components::skeleton::loading_skeleton;
 use crate::components::states::{empty_state, error_state};
-use crate::components::toolbar::toolbar;
 use crate::i18n::{Language, LanguageExt, docker, shared, t};
 use crate::models::image::Image;
 use crate::models::inspect::InspectKind;
@@ -43,7 +40,7 @@ use crate::state::resource::ResourceState;
 use crate::views::detail::{self, DetailRequest};
 use crate::views::widgets::{
     action_button, coming_soon_button, count_cell, header_cell, muted_cell, name_cell, now_unix,
-    resource_context_menu,
+    resource_context_menu, table_header,
 };
 use crate::{
     DockerContextDelete, DockerContextInspect, DockerMoveDown, DockerMoveUp, DockerOpenDetail,
@@ -60,7 +57,7 @@ const USING_W: Pixels = px(132.);
 /// One xsmall button: Delete. Inspect used to sit beside it; the detail dialog is
 /// opened from the Repository cell now.
 const ACTIONS_W: Pixels = px(48.);
-const SEARCH_W: Pixels = px(240.);
+const SEARCH_W: Pixels = px(190.);
 /// The table's minimum width; below it the table scrolls horizontally rather
 /// than crushing the flex Repository column.
 const TABLE_MIN_W: Pixels = px(804.);
@@ -380,15 +377,27 @@ impl ImagesView {
 
     // ---- Rendering -----------------------------------------------------------
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        toolbar(cx)
+    /// How many rows the engine has, once loaded — the count beside this
+    /// page's segment in `DockerView`'s switcher.
+    pub fn total(&self) -> Option<usize> {
+        self.state.total()
+    }
+
+    /// This page's half of the Docker toolbar row — search, Refresh and the
+    /// page's own actions. `DockerView` draws the row, beside its page switcher,
+    /// so the page and the switcher read as one toolbar.
+    pub fn toolbar_controls(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
             .child(search_bar(&self.search, SEARCH_W))
-            .child(div().flex_1())
             .child(
                 Button::new("docker-images-refresh")
                     .small()
+                    .ghost()
                     .icon(AppIcon::Refresh)
-                    .label(t(docker::Text::Refresh, cx))
+                    .tooltip(t(docker::Text::Refresh, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
             )
             // Pull and Build are the registry/creation flows a later round adds:
@@ -405,6 +414,7 @@ impl ImagesView {
                 t(docker::Text::Build, cx),
                 cx,
             ))
+            .into_any_element()
     }
 
     fn render_action_banner(&self, message: SharedString, cx: &App) -> impl IntoElement {
@@ -486,20 +496,8 @@ impl ImagesView {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .w_full()
+        table_header(cx)
             .min_w(TABLE_MIN_W)
-            .flex_shrink_0()
-            .items_center()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().muted.opacity(0.3))
-            .text_xs()
-            .font_medium()
-            .text_color(cx.theme().muted_foreground)
             .child(
                 header_cell(t(docker::Text::ColumnRepository, cx))
                     .flex_1()
@@ -564,7 +562,7 @@ impl ImagesView {
             .py_2()
             .border_b_1()
             .border_color(cx.theme().border.opacity(0.5))
-            .text_sm()
+            .text_xs()
             .when(focused, |this| {
                 this.bg(cx.theme().accent.opacity(0.2))
                     .border_l_2()
@@ -672,12 +670,7 @@ impl Render for ImagesView {
             .on_action(cx.listener(Self::on_refresh_action))
             .on_action(cx.listener(Self::on_context_delete))
             .on_action(cx.listener(Self::on_context_inspect))
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
             .overflow_hidden()
-            .bg(cx.theme().background)
-            .child(self.render_toolbar(cx))
             .when_some(action_error, |this, message| {
                 this.child(self.render_action_banner(message, cx))
             })

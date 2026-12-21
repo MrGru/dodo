@@ -7,6 +7,39 @@
 //! on Podman, so [`services`](crate::services) takes two frames from the
 //! streaming stats endpoint and hands both to [`cpu_percent`]. That keeps this
 //! correct regardless of whether the daemon populates its own `precpu` block.
+//!
+//! The memory figure comes off the later of those same two frames
+//! ([`memory_in_use`]), so the CPU / Mem column costs no extra engine call.
+
+use std::collections::HashMap;
+
+/// One container's live resource reading: the CPU percent and the memory in
+/// use, measured together from one pair of stats frames. Either can be absent
+/// on its own — an engine that omits the memory block still yields a CPU
+/// percent.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Usage {
+    pub cpu_percent: Option<f64>,
+    pub memory_bytes: Option<u64>,
+}
+
+/// The memory a container is using, the way `docker stats` reports it: the
+/// cgroup's raw usage minus the page cache it could drop on demand. That cache
+/// is `inactive_file` on cgroup v2 and `total_inactive_file` on cgroup v1; with
+/// neither present the raw usage is the answer. `None` when the engine reports
+/// no usage at all (a container that is not running).
+pub fn memory_in_use(usage: Option<u64>, stats: Option<&HashMap<String, u64>>) -> Option<u64> {
+    let usage = usage?;
+    let cache = stats
+        .and_then(|stats| {
+            stats
+                .get("inactive_file")
+                .or_else(|| stats.get("total_inactive_file"))
+        })
+        .copied()
+        .unwrap_or(0);
+    Some(usage.saturating_sub(cache))
+}
 
 /// One CPU stats sample: the container's cumulative CPU time and the host's
 /// cumulative CPU time, both in the engine's arbitrary units, plus how many
@@ -43,7 +76,22 @@ pub fn cpu_percent(earlier: CpuSample, later: CpuSample) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CpuSample, cpu_percent};
+    use std::collections::HashMap;
+
+    use super::{CpuSample, cpu_percent, memory_in_use};
+
+    #[test]
+    fn memory_in_use_drops_the_reclaimable_page_cache() {
+        let v2 = HashMap::from([("inactive_file".to_string(), 40)]);
+        assert_eq!(memory_in_use(Some(100), Some(&v2)), Some(60));
+        let v1 = HashMap::from([("total_inactive_file".to_string(), 30)]);
+        assert_eq!(memory_in_use(Some(100), Some(&v1)), Some(70));
+        // No cache figure: the raw usage. No usage: no reading.
+        assert_eq!(memory_in_use(Some(100), None), Some(100));
+        assert_eq!(memory_in_use(None, Some(&v2)), None);
+        // A cache larger than the usage never underflows.
+        assert_eq!(memory_in_use(Some(10), Some(&v2)), Some(0));
+    }
 
     fn sample(container: u64, system: u64, cpus: u64) -> CpuSample {
         CpuSample {

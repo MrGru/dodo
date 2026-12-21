@@ -2,9 +2,9 @@
 //! what the seven columns and the search box need.
 //!
 //! The service builds these out of `bollard`'s wire types; nothing above the
-//! service ever sees anything else. `cpu_percent` is filled in separately, after
-//! the row first appears, which is why it is an `Option` the store can set on a
-//! single row without rebuilding the table.
+//! service ever sees anything else. `cpu_percent` and `memory_bytes` are filled
+//! in separately, after the row first appears, which is why they are `Option`s
+//! the store can set on a single row without rebuilding the table.
 
 use std::collections::HashMap;
 
@@ -38,6 +38,9 @@ pub struct Container {
     /// Busy-percent, filled in after the row appears. `None` means "not measured
     /// yet" (or not running); the column shows a dash until it arrives.
     pub cpu_percent: Option<f64>,
+    /// Memory in use, in bytes, read off the same stats frame as the CPU
+    /// percent and filled in at the same time. `None` until measured.
+    pub memory_bytes: Option<u64>,
 }
 
 impl Container {
@@ -105,6 +108,7 @@ mod tests {
             compose_project: project.map(Into::into),
             started_at: None,
             cpu_percent: None,
+            memory_bytes: None,
         }
     }
 

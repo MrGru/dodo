@@ -14,12 +14,20 @@
 //! type is not filtering" and passes everything — so no filters at all passes
 //! every row.
 //!
+//! **The All / Running / Stopped segment is a filter type too, but not a
+//! popover one.** [`RunFilter`] sits in the toolbar where it is always visible,
+//! so it is left out of [`ContainerFilters::active_count`] (the popover's
+//! badge counts only what the popover hides) and survives the popover's
+//! "Clear filters" — clearing what you cannot see should not move a control
+//! you can.
+//!
 //! Favorites is deliberately absent: there is no favorites backend yet, so the
 //! popover renders a disabled, clearly-labelled placeholder rather than a toggle
 //! that would do nothing here. It becomes a field the day favorites ship.
 
 use std::collections::HashSet;
 
+use crate::i18n::{Str, docker};
 use crate::models::container::Container;
 use crate::models::status::ContainerStatus;
 
@@ -33,6 +41,38 @@ pub const FILTERABLE_STATUSES: [ContainerStatus; 5] = [
     ContainerStatus::Restarting,
     ContainerStatus::Paused,
 ];
+
+/// The toolbar's quick run-state filter. "Stopped" is every container that is
+/// not running — exited, created, paused, dead — which is the reading a person
+/// means when they split a list into the two halves.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum RunFilter {
+    #[default]
+    All,
+    Running,
+    Stopped,
+}
+
+impl RunFilter {
+    /// The segments, in toolbar order.
+    pub const ALL: [RunFilter; 3] = [RunFilter::All, RunFilter::Running, RunFilter::Stopped];
+
+    pub fn label(self) -> Str {
+        match self {
+            RunFilter::All => docker::Text::FilterAll.into(),
+            RunFilter::Running => docker::Text::StatusRunning.into(),
+            RunFilter::Stopped => docker::Text::FilterStopped.into(),
+        }
+    }
+
+    fn matches(self, status: ContainerStatus) -> bool {
+        match self {
+            RunFilter::All => true,
+            RunFilter::Running => status.is_running(),
+            RunFilter::Stopped => !status.is_running(),
+        }
+    }
+}
 
 /// Every active filter over the container list. All-empty is the default and
 /// matches everything.
@@ -48,12 +88,17 @@ pub struct ContainerFilters {
     images: HashSet<String>,
     /// When set, only containers that publish a port to the host pass.
     published_ports_only: bool,
+    /// The toolbar segment; see the module doc for why it is counted apart.
+    run: RunFilter,
 }
 
 impl ContainerFilters {
     /// Whether `container` clears every active filter. AND across types, OR
     /// within each multi-select type; see the module doc.
     pub fn matches(&self, container: &Container) -> bool {
+        if !self.run.matches(container.status) {
+            return false;
+        }
         if !self.statuses.is_empty() && !self.statuses.contains(&container.status) {
             return false;
         }
@@ -91,8 +136,22 @@ impl ContainerFilters {
             + usize::from(self.published_ports_only)
     }
 
+    /// Clears the popover's filters, keeping the toolbar's [`RunFilter`].
     pub fn clear(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            run: self.run,
+            ..Self::default()
+        };
+    }
+
+    // ---- Run state (the toolbar segment) ------------------------------------
+
+    pub fn run(&self) -> RunFilter {
+        self.run
+    }
+
+    pub fn set_run(&mut self, run: RunFilter) {
+        self.run = run;
     }
 
     // ---- Status -------------------------------------------------------------
@@ -147,7 +206,7 @@ fn toggle<T: std::hash::Hash + Eq>(set: &mut HashSet<T>, value: T, selected: boo
 
 #[cfg(test)]
 mod tests {
-    use super::ContainerFilters;
+    use super::{ContainerFilters, RunFilter};
     use crate::models::container::Container;
     use crate::models::port::PortMapping;
     use crate::models::status::ContainerStatus;
@@ -162,7 +221,34 @@ mod tests {
             compose_project: project.map(Into::into),
             started_at: None,
             cpu_percent: None,
+            memory_bytes: None,
         }
+    }
+
+    #[test]
+    fn the_run_segment_splits_running_from_everything_else() {
+        let running = container("nginx", ContainerStatus::Running, None);
+        let exited = container("nginx", ContainerStatus::Exited, None);
+        let paused = container("nginx", ContainerStatus::Paused, None);
+        let mut filters = ContainerFilters::default();
+        assert_eq!(filters.run(), RunFilter::All);
+
+        filters.set_run(RunFilter::Running);
+        assert!(filters.matches(&running));
+        assert!(!filters.matches(&exited));
+
+        filters.set_run(RunFilter::Stopped);
+        assert!(!filters.matches(&running));
+        assert!(filters.matches(&exited) && filters.matches(&paused));
+
+        // The segment is visible on its own, so the popover neither counts it
+        // nor clears it.
+        assert!(!filters.is_active());
+        assert_eq!(filters.active_count(), 0);
+        filters.toggle_image("redis".into(), true);
+        filters.clear();
+        assert_eq!(filters.run(), RunFilter::Stopped);
+        assert!(!filters.is_active());
     }
 
     #[test]

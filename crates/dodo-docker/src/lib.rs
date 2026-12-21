@@ -39,10 +39,11 @@
 //! - [`components`] — the reusable `StatusBadge`, `SearchBar`, `Toolbar`,
 //!   `LoadingSkeleton`, `EmptyState` and `ErrorState`, generic so every page
 //!   reuses them.
-//! - [`views`] — [`DockerView`](views::DockerView), which owns the vertical tab
-//!   rail down the page's left edge and the four pages it switches between, the
-//!   four pages themselves, and the read-only detail *dialog* they share. The
-//!   sidebar has one flat Docker row; the rail is the module's own navigation.
+//! - [`views`] — [`DockerView`](views::DockerView), which owns the toolbar row
+//!   with its page switcher and the pages it switches between, the pages
+//!   themselves, and the read-only detail surface they share — the Containers
+//!   drawer, and a dialog on the other three. The sidebar has one flat Docker
+//!   row; the switcher is the module's own navigation.
 //!
 //! # What each round shipped
 //!
@@ -103,6 +104,18 @@
 //! meaning on Linux; containerd has no standalone system service on macOS or
 //! Windows).
 //!
+//! # The redesign
+//!
+//! The screen was then re-laid out to the app-wide redesign without changing
+//! what it does: one toolbar row (a segmented page switcher with row counts,
+//! Containers' All / Running / Stopped segment, the page's controls and the
+//! connected engine's tag — [`views::docker`]); compact tables; a CPU / Mem
+//! column whose memory half comes off the stats frame the CPU sweep already
+//! reads ([`models::stats::Usage`]); and, on Containers, a Logs / Inspect / Env
+//! **drawer** beside the table in place of the detail dialog
+//! ([`views::containers`]'s module doc). The engine's identity and version
+//! ([`models::engine`]) also feed the shell's status bar.
+//!
 //! # What is still a placeholder, and where it plugs in
 //!
 //! These are deliberately disabled controls with a "Coming soon" label, not
@@ -118,10 +131,10 @@
 //!   [`services::DockerEngine`] (`create_container`, `create_image`,
 //!   `build_image`) plus a form; the progress stream a pull reports is the only
 //!   novel part.
-//! - **Stats beyond live CPU%** (container context menu). The per-row CPU sweep
-//!   in [`views::containers`] already reads the full stats frame
-//!   ([`models::stats`]); memory, network and block IO are more fields off that
-//!   same frame, and a history would need a ring buffer in the store.
+//! - **Stats beyond live CPU% and memory** (container context menu). The
+//!   per-row sweep in [`views::containers`] already reads the full stats frame
+//!   ([`models::stats`]); network and block IO are more fields off that same
+//!   frame, and a history would need a ring buffer in the store.
 //! - **Favorites** (filter popover). A persisted set of container ids; the
 //!   predicate seam is [`state::filters`], the persistence seam is the API
 //!   Explorer's `DiskCollectionStore`.

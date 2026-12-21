@@ -143,6 +143,7 @@ mod tests {
             compose_project: project.map(Into::into),
             started_at: None,
             cpu_percent: None,
+            memory_bytes: None,
         }
     }
 

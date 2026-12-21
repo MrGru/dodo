@@ -39,14 +39,13 @@ Six things about the module that are not obvious from any one file:
   (wired in `layout.rs`), so an idle cadence never runs.
 - **The sidebar is flat — every tool, Docker included, is one top-level `SidebarMenuItem` with
   no children.** Docker used to be a nested group, and that made its four pages unreachable:
-  an icon-collapsed sidebar renders no children at all. The four pages now live on Docker's own
-  vertical tab rail (`DockerView::render_rail`), so `View` has a single `View::Docker` variant and
-  `DockerPage` owns the page identity — its `title`/`icon`/`ALL`/`DEFAULT`. Do not reintroduce
-  nesting here. `layout.rs::pane_title` is why the main-pane heading still names the page
-  ("Containers") while the sidebar row names the tool ("Docker").
+  an icon-collapsed sidebar renders no children at all. The pages now live on Docker's own page
+  switcher — a segmented control in its toolbar row (`DockerView::render_switcher`) — so `View`
+  has a single `View::Docker` variant and `DockerPage` owns the page identity — its
+  `title`/`icon`/`ALL`/`DEFAULT`. Do not reintroduce nesting here.
 - **A modal overlay is a `window.open_dialog`, never a scrim in the page's own tree.** The Docker
   detail surface was the second attempt at hand-rolling one and it could not block clicks: a
-  `div().absolute().inset_0()` scrim only covers the *page* (not the rail or the sidebar), and a
+  `div().absolute().inset_0()` scrim only covers the *page* (not the sidebar), and a
   no-op `on_mouse_down` closure registers a listener that swallows nothing — gpui keeps
   dispatching to every hitbox under the cursor unless a listener calls `cx.stop_propagation()` or
   the element sets `HitboxBehavior::BlockMouse` (`.occlude()`). `settings::open` had it right all

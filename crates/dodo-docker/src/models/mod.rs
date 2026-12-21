@@ -49,6 +49,7 @@
 //!   "use local database" button (converted in `main.rs`).
 
 pub mod container;
+pub mod engine;
 pub mod image;
 pub mod inspect;
 pub mod logs;

@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use crate::i18n::Str;
 use crate::models::container::Container;
+use crate::models::stats::Usage;
 use crate::state::filters::ContainerFilters;
 use crate::state::grouping::{ContainerGroup, GroupKey, group_containers};
 use crate::state::selection::SelectionState;
@@ -23,6 +24,17 @@ pub enum LoadStatus {
     /// re-translates when the language changes, the same as the API Explorer's
     /// failure outcome.
     Failed(Str),
+}
+
+/// A list's row count as the page switcher shows it: `None` while nothing has
+/// loaded yet and after a failed load, when any number would be a guess. A
+/// background refresh keeps showing the rows it has, so it keeps the count.
+pub fn loaded_count(status: &LoadStatus, rows: usize) -> Option<usize> {
+    match status {
+        LoadStatus::Failed(_) => None,
+        LoadStatus::Loading if rows == 0 => None,
+        _ => Some(rows),
+    }
 }
 
 #[derive(Default)]
@@ -83,19 +95,37 @@ impl ContainersState {
         self.query = query;
     }
 
-    /// Updates one row's CPU percent in place, without disturbing the rest — the
-    /// seam live per-row polling plugs into. Returns whether the value actually
-    /// changed, so a poll can skip a re-render when the reading is identical. A
-    /// no-op (returning `false`) if the row is gone (a refresh raced the stats
-    /// fetch).
-    pub fn set_cpu(&mut self, id: &str, percent: Option<f64>) -> bool {
+    /// Updates one row's CPU percent and memory in place, without disturbing
+    /// the rest — the seam live per-row polling plugs into. Returns whether a
+    /// value actually changed, so a poll can skip a re-render when the reading
+    /// is identical. A no-op (returning `false`) if the row is gone (a refresh
+    /// raced the stats fetch).
+    pub fn set_usage(&mut self, id: &str, usage: Usage) -> bool {
         if let Some(row) = self.rows.iter_mut().find(|row| row.id == id)
-            && row.cpu_percent != percent
+            && (row.cpu_percent, row.memory_bytes) != (usage.cpu_percent, usage.memory_bytes)
         {
-            row.cpu_percent = percent;
+            row.cpu_percent = usage.cpu_percent;
+            row.memory_bytes = usage.memory_bytes;
             return true;
         }
         false
+    }
+
+    /// How many containers are running and how many are not — the status bar's
+    /// summary. Over every row, not the filtered view: it describes the engine.
+    pub fn run_counts(&self) -> (usize, usize) {
+        let running = self
+            .rows
+            .iter()
+            .filter(|row| row.status.is_running())
+            .count();
+        (running, self.rows.len() - running)
+    }
+
+    /// How many containers the engine has, or `None` before the first load
+    /// lands — the count beside the Containers segment.
+    pub fn total(&self) -> Option<usize> {
+        loaded_count(&self.status, self.rows.len())
     }
 
     /// Merges a freshly-listed set over the current rows without a wholesale
@@ -271,7 +301,45 @@ mod tests {
     use super::{ContainersState, sort_for_display};
     use crate::i18n::docker;
     use crate::models::container::Container;
+    use crate::models::stats::Usage;
     use crate::models::status::ContainerStatus;
+
+    fn cpu(percent: f64) -> Usage {
+        Usage {
+            cpu_percent: Some(percent),
+            memory_bytes: None,
+        }
+    }
+
+    #[test]
+    fn run_counts_and_total_describe_every_row() {
+        let mut state = ContainersState::default();
+        // Nothing loaded yet: no count to show beside the segment.
+        assert_eq!(state.total(), None);
+        state.set_rows(vec![
+            container("1", "a", ContainerStatus::Running),
+            container("2", "b", ContainerStatus::Exited),
+            container("3", "c", ContainerStatus::Created),
+        ]);
+        assert_eq!(state.total(), Some(3));
+        assert_eq!(state.run_counts(), (1, 2));
+        // A failed load has no honest count.
+        state.set_error(docker::Text::Retry.into());
+        assert_eq!(state.total(), None);
+    }
+
+    #[test]
+    fn set_usage_records_memory_beside_cpu() {
+        let mut state = ContainersState::default();
+        state.set_rows(vec![container("1", "a", ContainerStatus::Running)]);
+        let usage = Usage {
+            cpu_percent: Some(1.0),
+            memory_bytes: Some(2048),
+        };
+        assert!(state.set_usage("1", usage));
+        assert_eq!(state.row("1").and_then(|row| row.memory_bytes), Some(2048));
+        assert!(!state.set_usage("1", usage));
+    }
 
     fn container(id: &str, name: &str, status: ContainerStatus) -> Container {
         Container {
@@ -283,6 +351,7 @@ mod tests {
             compose_project: None,
             started_at: None,
             cpu_percent: None,
+            memory_bytes: None,
         }
     }
 
@@ -299,13 +368,13 @@ mod tests {
     }
 
     #[test]
-    fn set_cpu_updates_one_row_only() {
+    fn set_usage_updates_one_row_only() {
         let mut state = ContainersState::default();
         state.set_rows(vec![
             container("1", "a", ContainerStatus::Running),
             container("2", "b", ContainerStatus::Running),
         ]);
-        state.set_cpu("2", Some(12.5));
+        state.set_usage("2", cpu(12.5));
         let rows = state.visible();
         assert_eq!(rows.iter().find(|r| r.id == "1").unwrap().cpu_percent, None);
         assert_eq!(
@@ -355,6 +424,7 @@ mod tests {
             compose_project: project.map(Into::into),
             started_at: None,
             cpu_percent: None,
+            memory_bytes: None,
         }
     }
 
@@ -452,7 +522,7 @@ mod tests {
             full("1", "web", ContainerStatus::Running, "nginx", Some("app")),
             full("2", "db", ContainerStatus::Exited, "postgres", Some("app")),
         ]);
-        state.set_cpu("1", Some(42.0));
+        state.set_usage("1", cpu(42.0));
 
         // Re-listing the identical set (CPU always None off the wire) is not a
         // change, and the carried-forward CPU survives.
@@ -514,7 +584,7 @@ mod tests {
     }
 
     #[test]
-    fn set_cpu_reports_whether_it_changed() {
+    fn set_usage_reports_whether_it_changed() {
         let mut state = ContainersState::default();
         state.set_rows(vec![full(
             "1",
@@ -523,11 +593,11 @@ mod tests {
             "nginx",
             None,
         )]);
-        assert!(state.set_cpu("1", Some(10.0)));
-        assert!(!state.set_cpu("1", Some(10.0)));
-        assert!(state.set_cpu("1", Some(11.0)));
+        assert!(state.set_usage("1", cpu(10.0)));
+        assert!(!state.set_usage("1", cpu(10.0)));
+        assert!(state.set_usage("1", cpu(11.0)));
         // A missing row is a no-op.
-        assert!(!state.set_cpu("nope", Some(1.0)));
+        assert!(!state.set_usage("nope", cpu(1.0)));
     }
 
     #[test]

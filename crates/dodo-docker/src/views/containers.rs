@@ -1,14 +1,32 @@
-//! The Containers page: the round-1 deliverable.
+//! The Containers page: the round-1 deliverable, in the redesign's shape.
 //!
 //! Owns the engine handle, the [`ContainersState`] store and the search input,
 //! and is the only place that starts a Docker call — always on the background
-//! executor, never on the UI thread. The list load fills six of the seven
-//! columns at once; the CPU column trickles in per running row afterwards
-//! ([`ContainersView::start_cpu_sweep`]), which is the seam round 2's live
-//! polling replaces without touching the table's render.
+//! executor, never on the UI thread. The list load fills every column but one
+//! at once; the CPU / Mem column trickles in per running row afterwards
+//! ([`ContainersView::start_cpu_sweep`]), one stats read per row giving both
+//! figures.
+//!
+//! # The drawer
+//!
+//! The row the user picks — a click anywhere on it, the arrow keys, `enter`, or
+//! the context menu's Inspect / View Logs — is shown in the **drawer** down the
+//! right of the table: a [`DetailView`] with Logs, Inspect and Env tabs, built
+//! the first time it is needed and then re-pointed at each new pick, so the tab
+//! a user chose sticks while they move down the list. It replaces the modal
+//! dialog this page used to open, which is why it is not one: a drawer beside
+//! the list is meant to be left open while the list is used. Below
+//! [`STACK_BELOW`] of window width there is no room beside the table, so the
+//! drawer moves under it instead — the template's narrow layout.
+//!
+//! # The toolbar
+//!
+//! The page draws no toolbar of its own. [`ContainersView::toolbar_leading`]
+//! (the All / Running / Stopped segment) and
+//! [`ContainersView::toolbar_controls`] (search, Refresh, Filter, Create) are
+//! drawn by `DockerView` in its one toolbar row, beside the page switcher.
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -24,7 +42,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, div, px, relative,
 };
 
 use crate::app_icon::AppIcon;
@@ -32,21 +50,23 @@ use crate::components::search_bar::search_bar;
 use crate::components::skeleton::loading_skeleton;
 use crate::components::states::{empty_state, error_state};
 use crate::components::status_badge::status_badge;
-use crate::components::toolbar::toolbar;
 use crate::i18n::{Language, LanguageExt, docker, shared, t};
 use crate::models::container::Container;
-use crate::models::inspect::InspectKind;
+use crate::models::engine::EngineInfo;
 use crate::models::port::format_ports;
+use crate::models::size::format_size;
 use crate::models::status::ContainerStatus;
 use crate::models::time::RelativeTime;
-use crate::services::{DockerEngine, default_engine};
+use crate::services::{DockerEngine, DockerError, default_engine};
 use crate::state::containers::{ContainersState, LoadStatus};
 use crate::state::detail::DetailTab;
-use crate::state::filters::FILTERABLE_STATUSES;
+use crate::state::filters::{FILTERABLE_STATUSES, RunFilter};
 use crate::state::focus::{FocusMove, next_focus};
 use crate::state::grouping::{ContainerGroup, GroupKey, GroupStatus};
-use crate::views::detail::{self, DetailRequest};
-use crate::views::widgets::{coming_soon_button, name_cell};
+use crate::views::detail::{DetailRequest, DetailView};
+use crate::views::widgets::{
+    action_button, coming_soon_button, header_cell, now_unix, segmented, table_header,
+};
 use crate::{
     DockerContextDelete, DockerContextInspect, DockerContextLogs, DockerContextRestart,
     DockerContextStart, DockerContextStats, DockerContextStop, DockerContextTerminal,
@@ -56,18 +76,29 @@ use crate::{
 
 /// Fixed column widths shared by the header and every row so they line up. Name,
 /// Image and Ports take the remaining width as flex columns and truncate.
-const SELECT_W: Pixels = px(36.);
-const STATUS_W: Pixels = px(116.);
-const CPU_W: Pixels = px(72.);
-const STARTED_W: Pixels = px(140.);
-/// Four xsmall buttons: Start, Stop, Restart, Delete. Inspect and View Logs
-/// used to sit here too; the detail dialog is opened from the Name cell now.
-const ACTIONS_W: Pixels = px(152.);
-const SEARCH_W: Pixels = px(240.);
+const SELECT_W: Pixels = px(28.);
+const STATUS_W: Pixels = px(100.);
+/// The CPU spark bar plus "12.3% · 184.0MB".
+const USAGE_W: Pixels = px(168.);
+const STARTED_W: Pixels = px(96.);
+/// The labelled Start-or-Stop toggle, then Restart and Delete as icons.
+/// Inspect and View Logs are the drawer's tabs, reached by picking the row.
+const ACTIONS_W: Pixels = px(124.);
+const SEARCH_W: Pixels = px(190.);
 /// The table's minimum width. Below it the table scrolls horizontally rather
 /// than crushing the flex columns (Name, Image, Ports) to nothing — so at a
 /// narrow window Name stays readable and the row is scrolled to reach Actions.
-const TABLE_MIN_W: Pixels = px(896.);
+const TABLE_MIN_W: Pixels = px(840.);
+/// The CPU spark bar's track.
+const SPARK_W: Pixels = px(58.);
+const SPARK_H: Pixels = px(5.);
+/// The drawer's width beside the table, and its height when stacked under it.
+const DRAWER_W: Pixels = px(340.);
+const DRAWER_STACKED_H: Pixels = px(260.);
+/// Below this window width the drawer goes under the table rather than beside
+/// it — the template's own breakpoint, measured on the window because that is
+/// what the user resizes.
+const STACK_BELOW: Pixels = px(960.);
 
 /// Which lifecycle call a per-row button triggers.
 #[derive(Clone, Copy)]
@@ -107,6 +138,14 @@ pub struct ContainersView {
     loaded_once: bool,
     /// The language the search placeholder was built for; see [`Self::sync_language`].
     language: Language,
+    /// The drawer's content, built the first time a row is picked and re-pointed
+    /// at every pick after; see the module doc.
+    drawer: Option<Entity<DetailView>>,
+    /// Whether the drawer is showing. Its close button hides it; picking a row
+    /// shows it again.
+    drawer_open: bool,
+    /// The connected engine and its version, asked once per load until known.
+    engine_info: Option<EngineInfo>,
 }
 
 impl ContainersView {
@@ -136,7 +175,26 @@ impl ContainersView {
             needs_focus: false,
             loaded_once: false,
             language: Language::current(cx),
+            drawer: None,
+            drawer_open: true,
+            engine_info: None,
         }
+    }
+
+    /// The connected engine, once a load has reached it: the toolbar's tag and
+    /// the status bar's lead.
+    pub fn engine_info(&self) -> Option<&EngineInfo> {
+        self.engine_info.as_ref()
+    }
+
+    /// How many containers the engine has, once loaded.
+    pub fn total(&self) -> Option<usize> {
+        self.state.total()
+    }
+
+    /// Running and not-running counts, once loaded — the status bar's summary.
+    pub fn run_counts(&self) -> Option<(usize, usize)> {
+        self.state.total().map(|_| self.state.run_counts())
     }
 
     /// Loads the list the first time the page is shown, once.
@@ -155,27 +213,32 @@ impl ContainersView {
         cx.notify();
 
         let engine = self.engine.clone();
+        let want_info = self.engine_info.is_none();
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
+            let (result, info) = cx
                 .background_executor()
-                .spawn(async move { engine.list_containers() })
+                .spawn(async move { list_with_info(engine.as_ref(), want_info) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(rows) => {
                         this.state.set_rows(rows);
+                        this.pick_first_if_none();
                         this.start_cpu_sweep(cx);
                     }
                     Err(error) => this.state.set_error(error.message()),
+                }
+                if info.is_some() {
+                    this.engine_info = info;
                 }
                 cx.notify();
             });
         }));
     }
 
-    /// Measures CPU for each running container in turn, updating that single row
-    /// as its reading arrives so the table fills in progressively rather than
-    /// waiting on the slowest container.
+    /// Measures CPU and memory for each running container in turn, updating
+    /// that single row as its reading arrives so the table fills in
+    /// progressively rather than waiting on the slowest container.
     fn start_cpu_sweep(&mut self, cx: &mut Context<Self>) {
         let ids = self.state.running_ids();
         if ids.is_empty() {
@@ -188,16 +251,15 @@ impl ContainersView {
             for id in ids {
                 let engine = engine.clone();
                 let fetch_id = id.clone();
-                let percent = cx
+                let usage = cx
                     .background_executor()
-                    .spawn(async move { engine.cpu_percent(&fetch_id) })
+                    .spawn(async move { engine.usage(&fetch_id) })
                     .await
-                    .ok()
-                    .flatten();
+                    .unwrap_or_default();
                 // Stop the sweep if the view is gone.
                 if this
                     .update(cx, |this, cx| {
-                        this.state.set_cpu(&id, percent);
+                        this.state.set_usage(&id, usage);
                         cx.notify();
                     })
                     .is_err()
@@ -242,26 +304,36 @@ impl ContainersView {
             loop {
                 cx.background_executor().timer(POLL_INTERVAL).await;
 
+                let want_info = this.read_with(cx, |this, _| this.engine_info.is_none());
+                let Ok(want_info) = want_info else {
+                    break; // the view is gone; stop the loop.
+                };
                 let list_engine = engine.clone();
-                let listed = cx
+                let (listed, info) = cx
                     .background_executor()
-                    .spawn(async move { list_engine.list_containers() })
+                    .spawn(async move { list_with_info(list_engine.as_ref(), want_info) })
                     .await;
 
                 // Merge the fresh list (or record the error). The running ids come
                 // back so the CPU sweep runs in this same task, never overlapping.
-                let running = this.update(cx, |this, cx| match listed {
-                    Ok(rows) => {
-                        if this.state.merge_rows(rows) {
-                            cx.notify();
-                        }
-                        Some(this.state.running_ids())
+                let running = this.update(cx, |this, cx| {
+                    if info.is_some() {
+                        this.engine_info = info;
+                        cx.notify();
                     }
-                    Err(error) => {
-                        if this.state.set_poll_error(error.message()) {
-                            cx.notify();
+                    match listed {
+                        Ok(rows) => {
+                            if this.state.merge_rows(rows) {
+                                cx.notify();
+                            }
+                            Some(this.state.running_ids())
                         }
-                        None
+                        Err(error) => {
+                            if this.state.set_poll_error(error.message()) {
+                                cx.notify();
+                            }
+                            None
+                        }
                     }
                 });
                 let running = match running {
@@ -271,17 +343,16 @@ impl ContainersView {
 
                 if let Some(ids) = running {
                     for id in ids {
-                        let cpu_engine = engine.clone();
+                        let usage_engine = engine.clone();
                         let fetch_id = id.clone();
-                        let percent = cx
+                        let usage = cx
                             .background_executor()
-                            .spawn(async move { cpu_engine.cpu_percent(&fetch_id) })
+                            .spawn(async move { usage_engine.usage(&fetch_id) })
                             .await
-                            .ok()
-                            .flatten();
+                            .unwrap_or_default();
                         if this
                             .update(cx, |this, cx| {
-                                if this.state.set_cpu(&id, percent) {
+                                if this.state.set_usage(&id, usage) {
                                     cx.notify();
                                 }
                             })
@@ -297,19 +368,25 @@ impl ContainersView {
 
     // ---- Keyboard navigation -------------------------------------------------
 
-    /// Moves the keyboard highlight one row, in visible (grouped) order.
-    fn move_focus(&mut self, dir: FocusMove, cx: &mut Context<Self>) {
+    /// Moves the keyboard highlight one row, in visible (grouped) order. An
+    /// open drawer follows it, so arrowing down the list reads each row's logs.
+    fn move_focus(&mut self, dir: FocusMove, window: &mut Window, cx: &mut Context<Self>) {
         let keys = self.state.visible_ids();
         self.focused = next_focus(&keys, self.focused.as_deref(), dir);
+        if self.drawer_open
+            && let Some(id) = self.focused.clone()
+        {
+            self.pick(id, None, window, cx);
+        }
         cx.notify();
     }
 
-    fn on_move_up(&mut self, _: &DockerMoveUp, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_focus(FocusMove::Up, cx);
+    fn on_move_up(&mut self, _: &DockerMoveUp, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(FocusMove::Up, window, cx);
     }
 
-    fn on_move_down(&mut self, _: &DockerMoveDown, _: &mut Window, cx: &mut Context<Self>) {
-        self.move_focus(FocusMove::Down, cx);
+    fn on_move_down(&mut self, _: &DockerMoveDown, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(FocusMove::Down, window, cx);
     }
 
     /// Toggles the highlighted row's selection (space / x). A no-op when nothing
@@ -387,18 +464,18 @@ impl ContainersView {
         }
     }
 
-    /// `enter` on the highlighted row: the keyboard equivalent of clicking its
-    /// Name. It only fires for the list itself — a focused search box propagates
-    /// `enter` up to this context, and opening a dialog on it would be a
-    /// surprise — and does nothing until an arrow key has highlighted a row.
+    /// `enter` on the highlighted row: the keyboard equivalent of clicking it,
+    /// which (re)opens the drawer on it. It only fires for the list itself — a
+    /// focused search box propagates `enter` up to this context — and does
+    /// nothing until a row is highlighted.
     fn on_open_detail(
         &mut self,
         _: &DockerOpenDetail,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A focused search box propagates `enter` up to this context; opening a
-        // dialog on it would be a surprise, so hand the key back.
+        // A focused search box propagates `enter` up to this context; opening
+        // the drawer on it would be a surprise, so hand the key back.
         if self
             .search
             .read(cx)
@@ -409,16 +486,60 @@ impl ContainersView {
             return;
         }
         if let Some(id) = self.focused.clone() {
-            self.open_detail(DetailTab::Inspect, id, window, cx);
+            self.pick(id, None, window, cx);
         }
     }
 
-    // ---- The read-only detail dialog -----------------------------------------
+    // ---- The drawer ------------------------------------------------------------
 
-    /// Opens the shared detail dialog on one container, on `tab`. The fetch runs
-    /// on the background executor; the row's name labels the dialog until the
-    /// engine's own does, and the list's focus handle is what the dialog restores
-    /// focus to when it closes.
+    /// Picks a row: highlights it and shows it in the drawer, on `tab` if one is
+    /// named (the context menu's Inspect / View Logs) or on whichever tab the
+    /// drawer already has. Builds the drawer on first use.
+    fn pick(
+        &mut self,
+        id: String,
+        tab: Option<DetailTab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focused = Some(id.clone());
+        self.drawer_open = true;
+        self.point_drawer(id, tab, window, cx);
+        cx.notify();
+    }
+
+    /// Points the drawer at `id`, building it the first time. No `notify`: the
+    /// one caller that is not [`Self::pick`] is `render` itself, which draws
+    /// the drawer in the same pass — and a notify from inside a render is the
+    /// pattern the workspace rules forbid.
+    fn point_drawer(
+        &mut self,
+        id: String,
+        tab: Option<DetailTab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let title = self.row_name(&id);
+        match &self.drawer {
+            Some(drawer) => drawer.update(cx, |view, cx| view.show(id, title, tab, window, cx)),
+            None => {
+                let engine = self.engine.clone();
+                let request = DetailRequest::container(id, title, tab.unwrap_or(DetailTab::Logs));
+                self.drawer = Some(cx.new(|cx| DetailView::new(engine, request, window, cx)));
+            }
+        }
+    }
+
+    /// Highlights the first visible row when nothing is highlighted yet, so the
+    /// first load lands with the drawer already describing something rather
+    /// than asking for a pick. The drawer itself is built in `render`, which has
+    /// the window this load's callback lacks.
+    fn pick_first_if_none(&mut self) {
+        if self.focused.is_none() {
+            self.focused = self.state.visible_ids().into_iter().next();
+        }
+    }
+
     fn open_detail(
         &mut self,
         tab: DetailTab,
@@ -426,18 +547,7 @@ impl ContainersView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let title = self.row_name(&id);
-        let request = match tab {
-            DetailTab::Inspect => DetailRequest::inspect(InspectKind::Container, id, title),
-            DetailTab::Logs => DetailRequest::logs(id, title),
-        };
-        detail::open(
-            self.engine.clone(),
-            request,
-            self.focus_handle.clone(),
-            window,
-            cx,
-        );
+        self.pick(id, Some(tab), window, cx);
     }
 
     /// The name of the row with this id, or the id itself if it has gone (a poll
@@ -609,26 +719,55 @@ impl ContainersView {
 
     // ---- Rendering -----------------------------------------------------------
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        toolbar(cx)
+    /// The All / Running / Stopped segment, drawn by `DockerView` at the left of
+    /// the toolbar row beside the page switcher.
+    pub fn toolbar_leading(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let current = self.state.filters().run();
+        let selected = RunFilter::ALL
+            .iter()
+            .position(|run| *run == current)
+            .unwrap_or(0);
+        segmented(
+            "docker-run-filter",
+            RunFilter::ALL.map(|run| (t(run.label(), cx), None)),
+            selected,
+            cx.listener(|this, index: &usize, _, cx| {
+                if let Some(run) = RunFilter::ALL.get(*index) {
+                    this.state.filters_mut().set_run(*run);
+                    cx.notify();
+                }
+            }),
+            cx,
+        )
+        .into_any_element()
+    }
+
+    /// Search, Refresh, the Filter popover and Create — this page's half of the
+    /// toolbar row `DockerView` draws.
+    pub fn toolbar_controls(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
             .child(search_bar(&self.search, SEARCH_W))
-            .child(div().flex_1())
             .child(
                 Button::new("docker-refresh")
                     .small()
+                    .ghost()
                     .icon(AppIcon::Refresh)
-                    .label(t(docker::Text::Refresh, cx))
+                    .tooltip(t(docker::Text::Refresh, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
             )
             .child(self.render_filter(cx))
             // Create is still a future placeholder — present, disabled and
-            // tooltipped so it reads as a planned feature (see `docker/mod.rs`).
+            // tooltipped so it reads as a planned feature (see `lib.rs`).
             .child(coming_soon_button(
                 "docker-create".into(),
                 AppIcon::Plus,
                 t(docker::Text::Create, cx),
                 cx,
             ))
+            .into_any_element()
     }
 
     /// The Filter button and its popover. The button reads "Filter" normally and
@@ -771,14 +910,14 @@ impl ContainersView {
             .child(message)
     }
 
-    /// The bulk-action bar, shown only while something is selected. Start and
-    /// Stop enable only when the selection contains a container the action is
-    /// valid for; Delete enables whenever anything is selected.
+    /// The bulk-action bar, shown only while something is selected (the
+    /// caller checks). Start and Stop enable only when the selection contains a
+    /// container the action is valid for; Delete enables whenever anything is
+    /// selected.
     fn render_bulk_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let count = self.state.selection.count();
         let startable = self.state.bulk_startable_ids();
         let stoppable = self.state.bulk_stoppable_ids();
-        let has_selection = !self.state.selection.is_empty();
 
         h_flex()
             .w_full()
@@ -793,12 +932,8 @@ impl ContainersView {
             .border_b_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().accent.opacity(0.3))
-            .text_sm()
-            .when(has_selection, |this| {
-                // using text-xs following the button xsmall that uses XS for its inner text
-                this.child(t(docker::Text::BulkSelected(count), cx))
-                    .text_xs()
-            })
+            .text_xs()
+            .child(t(docker::Text::BulkSelected(count), cx))
             .child(div().flex_1())
             .child(
                 Button::new("bulk-start")
@@ -976,13 +1111,13 @@ impl ContainersView {
             .items_center()
             .gap_2()
             .px_3()
-            .py_2()
+            .py_1p5()
             .border_b_1()
             .border_color(cx.theme().border)
-            .bg(cx.theme().muted.opacity(0.5))
-            .text_sm()
+            .bg(cx.theme().muted.opacity(0.35))
+            .text_xs()
             .cursor_pointer()
-            .hover(|this| this.bg(cx.theme().muted.opacity(0.8)))
+            .hover(|this| this.bg(cx.theme().muted.opacity(0.6)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.state.toggle_group(key.clone());
                 cx.notify();
@@ -1006,20 +1141,8 @@ impl ContainersView {
     }
 
     fn render_header(&self, all_selected: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .w_full()
+        table_header(cx)
             .min_w(TABLE_MIN_W)
-            .flex_shrink_0()
-            .items_center()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().muted.opacity(0.3))
-            .text_xs()
-            .font_medium()
-            .text_color(cx.theme().muted_foreground)
             .child(
                 div().w(SELECT_W).flex_shrink_0().child(
                     Checkbox::new("docker-select-all")
@@ -1048,14 +1171,14 @@ impl ContainersView {
                     .flex_shrink_0(),
             )
             .child(
-                header_cell(t(docker::Text::ColumnCpu, cx))
-                    .w(CPU_W)
-                    .flex_shrink_0(),
-            )
-            .child(
                 header_cell(t(docker::Text::ColumnPorts, cx))
                     .flex_1()
                     .min_w_0(),
+            )
+            .child(
+                header_cell(t(docker::Text::ColumnCpuMem, cx))
+                    .w(USAGE_W)
+                    .flex_shrink_0(),
             )
             .child(
                 header_cell(t(docker::Text::ColumnLastStarted, cx))
@@ -1075,7 +1198,6 @@ impl ContainersView {
         let status = row.status;
         let ports = format_ports(&row.ports);
         let started = RelativeTime::since(row.started_at, now);
-        let cpu = cpu_label(&row);
         let focus_handle = self.focus_handle.clone();
 
         h_flex()
@@ -1086,19 +1208,29 @@ impl ContainersView {
             .items_center()
             .gap_2()
             .px_3()
-            .py_2()
+            .py(px(7.))
             .border_b_1()
             .border_color(cx.theme().border.opacity(0.5))
-            .text_sm()
+            .text_xs()
+            .cursor_pointer()
+            .hover(|this| this.bg(cx.theme().table_hover))
             .when(selected, |this| this.bg(cx.theme().accent.opacity(0.4)))
-            // The keyboard highlight: a left accent stripe (plus a faint tint when
-            // the row is not also selected) so arrow-key focus is unmistakable.
+            // The picked row — the one the drawer shows, and the keyboard's
+            // highlight: the table's active tint plus a left accent stripe, so
+            // it is unmistakable without relying on colour alone.
             .when(focused && !selected, |this| {
-                this.bg(cx.theme().accent.opacity(0.2))
+                this.bg(cx.theme().table_active)
             })
             .when(focused, |this| {
                 this.border_l_2().border_color(cx.theme().primary)
             })
+            // A click anywhere on the row picks it. The row's own buttons and
+            // checkbox do not stop the click, so pressing Stop also picks the
+            // row it stopped — the drawer then shows what was acted on.
+            .on_click(cx.listener({
+                let id = row.id.clone();
+                move |this, _, window, cx| this.pick(id.clone(), None, window, cx)
+            }))
             // Record which row a right-click targets, before the menu builds, so
             // the context actions know which container to act on.
             .on_mouse_down(
@@ -1122,29 +1254,21 @@ impl ContainersView {
                         })),
                 ),
             )
-            // The Name cell is the detail dialog's click target: it reads as a
-            // link and carries the same tooltip on every page.
             .child(
-                name_cell(
-                    SharedString::from(format!("cname-{}", row.id)),
-                    SharedString::from(row.name.clone()),
-                    t(docker::Text::OpenDetails, cx),
-                    cx.listener({
-                        let id = row.id.clone();
-                        move |this, _, window, cx| {
-                            this.open_detail(DetailTab::Inspect, id.clone(), window, cx)
-                        }
-                    }),
-                    cx,
-                )
-                .flex_1()
-                .min_w_0(),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_semibold()
+                    .child(SharedString::from(row.name.clone())),
             )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_size(px(11.))
                     .text_color(cx.theme().muted_foreground)
                     .child(SharedString::from(row.image.clone())),
             )
@@ -1155,16 +1279,11 @@ impl ContainersView {
             )))
             .child(
                 div()
-                    .w(CPU_W)
-                    .flex_shrink_0()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(cpu),
-            )
-            .child(
-                div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_size(px(11.))
                     .text_color(cx.theme().muted_foreground)
                     .child(if ports.is_empty() {
                         SharedString::from("—")
@@ -1172,6 +1291,7 @@ impl ContainersView {
                         SharedString::from(ports)
                     }),
             )
+            .child(div().w(USAGE_W).flex_shrink_0().child(usage_cell(&row, cx)))
             .child(
                 div()
                     .w(STARTED_W)
@@ -1195,35 +1315,120 @@ impl ContainersView {
             })
     }
 
+    /// The drawer: a header naming the picked container with its status tag,
+    /// Refresh and Close, over the [`DetailView`] — or a hint when nothing has
+    /// been picked yet. `stacked` lays it under the table instead of beside it.
+    fn render_drawer(&self, stacked: bool, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let target = self
+            .drawer
+            .as_ref()
+            .map(|drawer| drawer.read(cx).target().to_string());
+        let row = target.as_deref().and_then(|id| self.state.row(id));
+        let name = row
+            .map(|row| row.name.clone())
+            .or(target.clone())
+            .unwrap_or_default();
+
+        let header = h_flex()
+            .h(px(40.))
+            .w_full()
+            .flex_shrink_0()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .font_semibold()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .child(SharedString::from(name)),
+            )
+            .when_some(row.map(|row| row.status), |this, status| {
+                this.child(status_badge(t(status.label(), cx), status.color(cx), cx))
+            })
+            .when_some(self.drawer.clone(), |this, drawer| {
+                this.child(
+                    Button::new("docker-drawer-refresh")
+                        .xsmall()
+                        .ghost()
+                        .icon(AppIcon::Refresh)
+                        .tooltip(t(docker::Text::Refresh, cx))
+                        .on_click(move |_, window, cx| {
+                            drawer.update(cx, |view, cx| view.reload(window, cx));
+                        }),
+                )
+            })
+            .child(
+                Button::new("docker-drawer-close")
+                    .xsmall()
+                    .ghost()
+                    .icon(AppIcon::Close)
+                    .tooltip(t(docker::Text::ClosePanel, cx))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.drawer_open = false;
+                        cx.notify();
+                    })),
+            );
+
+        let body = match &self.drawer {
+            Some(drawer) => div()
+                .flex_1()
+                .min_h_0()
+                .child(drawer.clone())
+                .into_any_element(),
+            None => empty_state(
+                AppIcon::Container,
+                t(docker::Text::SelectContainer, cx),
+                None,
+                cx,
+            )
+            .into_any_element(),
+        };
+
+        v_flex()
+            .flex_shrink_0()
+            .min_h_0()
+            .bg(cx.theme().sidebar)
+            .border_color(cx.theme().border)
+            .when(stacked, |this| {
+                this.w_full().h(DRAWER_STACKED_H).border_t_1()
+            })
+            .when(!stacked, |this| this.w(DRAWER_W).h_full().border_l_1())
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
     fn render_actions(&self, row: &Container, cx: &mut Context<Self>) -> impl IntoElement {
         let status = row.status;
-        // Lifecycle only. Inspect and View Logs were removed from here in round
-        // 6: the Name cell and the right-click menu open the detail dialog, so a
-        // misplaced click can no longer land on Delete instead.
+        // Lifecycle only: the drawer's tabs are Inspect and Logs now. Start and
+        // Stop are one labelled toggle — the template's single row action — that
+        // offers Stop for anything stoppable and otherwise Start, disabled for a
+        // state that allows neither (restarting, removing).
+        let (toggle, label, icon) = if status.can_stop() {
+            (Lifecycle::Stop, docker::Text::Stop, AppIcon::Stop)
+        } else {
+            (Lifecycle::Start, docker::Text::Start, AppIcon::Play)
+        };
         h_flex()
             .gap_1()
-            .child(action_button(
-                SharedString::from(format!("start-{}", row.id)),
-                AppIcon::Play,
-                t(docker::Text::Start, cx),
-                status.can_start(),
-                ButtonVariant::Ghost,
-                cx.listener({
-                    let id = row.id.clone();
-                    move |this, _, _, cx| this.run_lifecycle(id.clone(), Lifecycle::Start, cx)
-                }),
-            ))
-            .child(action_button(
-                SharedString::from(format!("stop-{}", row.id)),
-                AppIcon::Stop,
-                t(docker::Text::Stop, cx),
-                status.can_stop(),
-                ButtonVariant::Ghost,
-                cx.listener({
-                    let id = row.id.clone();
-                    move |this, _, _, cx| this.run_lifecycle(id.clone(), Lifecycle::Stop, cx)
-                }),
-            ))
+            .child(
+                Button::new(SharedString::from(format!("toggle-{}", row.id)))
+                    .xsmall()
+                    .outline()
+                    .icon(icon)
+                    .label(t(label, cx))
+                    .disabled(!(status.can_stop() || status.can_start()))
+                    .on_click(cx.listener({
+                        let id = row.id.clone();
+                        move |this, _, _, cx| this.run_lifecycle(id.clone(), toggle, cx)
+                    })),
+            )
             .child(action_button(
                 SharedString::from(format!("restart-{}", row.id)),
                 AppIcon::Restart,
@@ -1269,10 +1474,21 @@ impl Render for ContainersView {
             self.focus_handle.focus(window, cx);
         }
 
+        // The first load highlights a row before any window is to hand; build
+        // the drawer for it here, once, so the page opens already describing it.
+        if self.drawer_open
+            && self.drawer.is_none()
+            && let Some(id) = self.focused.clone()
+        {
+            self.point_drawer(id, None, window, cx);
+        }
+
         let action_error = self
             .state
             .action_error()
             .map(|message| t(message.clone(), cx));
+        let stacked = window.viewport_size().width < STACK_BELOW;
+        let has_selection = !self.state.selection.is_empty();
 
         v_flex()
             .size_full()
@@ -1292,23 +1508,29 @@ impl Render for ContainersView {
             .on_action(cx.listener(Self::on_context_delete))
             .on_action(cx.listener(Self::on_context_inspect))
             .on_action(cx.listener(Self::on_context_logs))
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
             .overflow_hidden()
-            .bg(cx.theme().background)
-            .child(self.render_toolbar(cx))
-            .child(self.render_bulk_bar(cx))
+            .when(has_selection, |this| this.child(self.render_bulk_bar(cx)))
             .when_some(action_error, |this, message| {
                 this.child(self.render_action_banner(message, cx))
             })
-            .child(div().flex_1().min_h_0().child(self.render_body(cx)))
+            .child(
+                div()
+                    .flex()
+                    .when(stacked, |this| this.flex_col())
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .child(self.render_body(cx)),
+                    )
+                    .when(self.drawer_open, |this| {
+                        this.child(self.render_drawer(stacked, cx))
+                    }),
+            )
     }
-}
-
-/// A header cell: a `div` carrying the caption, ready for width refinements.
-fn header_cell(label: SharedString) -> gpui_kit::Div {
-    div().truncate().child(label)
 }
 
 /// A small section heading inside the filter popover.
@@ -1329,24 +1551,6 @@ fn group_status_color(status: GroupStatus, cx: &App) -> gpui_kit::Hsla {
         GroupStatus::PartiallyRunning => cx.theme().warning,
         GroupStatus::NoneRunning => cx.theme().muted_foreground,
     }
-}
-
-/// One small, tooltip-bearing action button, disabled when the action is invalid.
-fn action_button(
-    id: SharedString,
-    icon: AppIcon,
-    tooltip: SharedString,
-    enabled: bool,
-    variant: ButtonVariant,
-    on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    Button::new(id)
-        .xsmall()
-        .with_variant(variant)
-        .icon(icon)
-        .tooltip(tooltip)
-        .disabled(!enabled)
-        .on_click(on_click)
 }
 
 /// Builds the per-row right-click menu. Inspect and View Logs open the
@@ -1414,22 +1618,117 @@ fn container_context_menu(
         )
 }
 
-/// The CPU cell text: a percentage once measured, an ellipsis while a running
-/// container's reading is in flight, and a dash for anything not running. The
-/// number and symbols are not language, so they are not translated.
-fn cpu_label(row: &Container) -> SharedString {
-    match row.cpu_percent {
-        Some(percent) => SharedString::from(format!("{percent:.1}%")),
-        None if row.status.is_running() => SharedString::from("…"),
-        None => SharedString::from("—"),
+/// The CPU / Mem cell's text: "12.3% · 184.0MB" once measured, an ellipsis
+/// while a running container's reading is in flight, and a dash for anything
+/// not running. Numbers, units and symbols are not language, so they are not
+/// translated. A reading with only one half shows that half.
+fn usage_label(row: &Container) -> String {
+    let cpu = row.cpu_percent.map(|percent| format!("{percent:.1}%"));
+    let memory = row
+        .memory_bytes
+        .map(|bytes| format_size(i64::try_from(bytes).unwrap_or(i64::MAX)));
+    match (cpu, memory) {
+        (Some(cpu), Some(memory)) => format!("{cpu} · {memory}"),
+        (Some(only), None) | (None, Some(only)) => only,
+        (None, None) if row.status.is_running() => "…".to_string(),
+        (None, None) => "—".to_string(),
     }
 }
 
-/// Now, in Unix seconds, for relative-time formatting. A clock before the epoch
-/// is impossible in practice; `0` is a harmless fallback.
-fn now_unix() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|delta| delta.as_secs() as i64)
-        .unwrap_or(0)
+/// How full the CPU spark bar is: the percent of one core, capped at a full
+/// bar. A multi-core container past 100% reads as full rather than overflowing;
+/// the exact figure is beside the bar.
+fn spark_fraction(cpu_percent: Option<f64>) -> f32 {
+    (cpu_percent.unwrap_or(0.0) / 100.0).clamp(0.0, 1.0) as f32
+}
+
+/// The CPU / Mem cell: a thin spark bar for the CPU share, then the figures.
+fn usage_cell(row: &Container, cx: &App) -> impl IntoElement {
+    let fraction = spark_fraction(row.cpu_percent);
+    h_flex()
+        .items_center()
+        .gap_1p5()
+        .min_w_0()
+        .font_family(cx.theme().mono_font_family.clone())
+        .text_size(px(11.))
+        .child(
+            div()
+                .w(SPARK_W)
+                .h(SPARK_H)
+                .flex_shrink_0()
+                .rounded_full()
+                .overflow_hidden()
+                .bg(cx.theme().muted)
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(fraction))
+                        .rounded_full()
+                        .bg(cx.theme().primary),
+                ),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(SharedString::from(usage_label(row))),
+        )
+}
+
+/// One list call, and — while the engine is still unidentified and the list
+/// came back — one `/version` call after it on the same background thread, so
+/// the toolbar's tag costs no task of its own. A failed version call is simply
+/// no tag; the list is what the page needs.
+fn list_with_info(
+    engine: &dyn DockerEngine,
+    want_info: bool,
+) -> (Result<Vec<Container>, DockerError>, Option<EngineInfo>) {
+    let rows = engine.list_containers();
+    let info = if want_info && rows.is_ok() {
+        engine.engine_info().ok()
+    } else {
+        None
+    };
+    (rows, info)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{spark_fraction, usage_label};
+    use crate::models::container::Container;
+    use crate::models::status::ContainerStatus;
+
+    fn row(status: ContainerStatus, cpu: Option<f64>, memory: Option<u64>) -> Container {
+        Container {
+            id: "id".into(),
+            name: "name".into(),
+            image: "img".into(),
+            status,
+            ports: Vec::new(),
+            compose_project: None,
+            started_at: None,
+            cpu_percent: cpu,
+            memory_bytes: memory,
+        }
+    }
+
+    #[test]
+    fn the_usage_cell_reads_both_halves_or_says_why_not() {
+        let running = ContainerStatus::Running;
+        assert_eq!(
+            usage_label(&row(running, Some(12.0), Some(184_000_000))),
+            "12.0% · 184.0MB"
+        );
+        assert_eq!(usage_label(&row(running, Some(3.5), None)), "3.5%");
+        assert_eq!(usage_label(&row(running, None, None)), "…");
+        assert_eq!(usage_label(&row(ContainerStatus::Exited, None, None)), "—");
+    }
+
+    #[test]
+    fn the_spark_bar_is_one_core_wide_and_never_overflows() {
+        assert_eq!(spark_fraction(None), 0.0);
+        assert_eq!(spark_fraction(Some(25.0)), 0.25);
+        assert_eq!(spark_fraction(Some(250.0)), 1.0);
+        assert_eq!(spark_fraction(Some(-1.0)), 0.0);
+    }
 }
