@@ -7,7 +7,7 @@ use super::Text;
 pub(crate) fn text(text: Text) -> Cow<'static, str> {
     match text {
         Text::Description => {
-            "Configure keyboard input, languages and typing behavior.".into()
+            "Native Rust Telex/VNI engine for macOS & Windows, in every app.".into()
         }
         Text::AccessibilityRequired => "Accessibility permission required (macOS)".into(),
         Text::AccessibilityRequiredDescription => {
@@ -16,8 +16,8 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::OpenAccessibilitySettings => "Open Accessibility Settings".into(),
         Text::CurrentLanguage => "Current input language".into(),
         Text::SwitchShortcut => "Switch shortcut".into(),
-        Text::BeepDescription => "Play a sound when the input language changes.".into(),
-        Text::VietnameseInput => "Vietnamese input".into(),
+        Text::BeepDescription => "Play a sound when the language changes".into(),
+        Text::VietnameseInput => "Vietnamese Engine (Telex / VNI)".into(),
         Text::VietnameseInputDescription => "Configure how Vietnamese is typed.".into(),
         Text::StorageProblem => "Settings file".into(),
         Text::StoreError(detail) => {
@@ -50,34 +50,36 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         }
         Text::Scheme => "Input method".into(),
         Text::SchemeDescription => {
-            "Telex marks tones with letters (aa, ow, s, f); VNI marks them with digits (a6, o7, 1, 2).".into()
+            "Telex marks with letters (aa, s); VNI with digits (a6, 1)".into()
         }
         Text::Telex => "Telex".into(),
         Text::Vni => "VNI".into(),
         Text::TonePlacement => "Tone mark placement".into(),
         Text::TonePlacementDescription => {
-            "Modern puts the mark on the main vowel (hoà); traditional puts it on the first (hòa).".into()
+            "Modern (hoà) vs traditional (hòa)".into()
         }
-        Text::ToneModern => "Modern (hoà)".into(),
-        Text::ToneTraditional => "Traditional (hòa)".into(),
-        Text::SpellCheck => "Spell check".into(),
+        Text::ToneModern => "Modern".into(),
+        Text::ToneTraditional => "Traditional".into(),
+        Text::ToneModernExample => "hoà".into(),
+        Text::ToneTraditionalExample => "hòa".into(),
+        Text::SpellCheck => "Smart English spell check".into(),
         Text::SpellCheckDescription => {
-            "Keep English words unchanged when the input is not valid Vietnamese.".into()
+            "Leave a word as typed when it is not valid Vietnamese".into()
         }
-        Text::BracketShortcuts => "Bracket shortcuts".into(),
+        Text::BracketShortcuts => "Bracket shortcuts [ ] → ơ ư".into(),
         Text::BracketShortcutsDescription => {
-            "In Telex, [ and ] type ơ and ư — the only way to type ươ (thuở, huơ).".into()
+            "In Telex mode, the way to type thuở and huơ".into()
         }
-        Text::ActiveLanguages => "Languages".into(),
+        Text::ActiveLanguages => "Active input languages".into(),
         Text::ActiveLanguagesDescription => {
-            "Choose the languages shown in the menu and used by the switch shortcut.".into()
+            "Shown in the title bar switcher and the menu".into()
         }
         Text::LanguageDescription => "Select the current input language.".into(),
         Text::LanguageSwitch => "Language switch".into(),
         Text::LanguageSwitchDescription => {
-            "Cycles the enabled languages. Click the shortcut, then press the combination you want.".into()
+            "Click the keycap, then press a new combination".into()
         }
-        Text::ShortcutBeep => "Beep when switching".into(),
+        Text::ShortcutBeep => "Switch sound".into(),
         Text::ShortcutSpace => "Space".into(),
         Text::ShortcutEnter => "Enter".into(),
         Text::ShortcutTab => "Tab".into(),
@@ -100,8 +102,9 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::BrowserFixDescription => {
             "Work around browsers and spreadsheets that keep an autocomplete suggestion selected while you type.".into()
         }
-        Text::LanguagesCard => "Languages & switching".into(),
-        Text::TestPad => "Test pad".into(),
+        Text::LanguagesCard => "Enabled Languages & Switch".into(),
+        Text::TestPad => "Live Telex / VNI Test Pad".into(),
+        Text::TestPadPlaceholder => "Try typing Vietnamese right here…".into(),
         Text::TestPadExampleTelex => "xin chaof → xin chào".into(),
         Text::TestPadExampleVni => "xin chao2 → xin chào".into(),
         Text::TestPadExampleBrackets => "[ ] → ơ ư".into(),

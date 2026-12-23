@@ -35,6 +35,8 @@ samples! {
     plain TonePlacementDescription;
     plain ToneModern;
     plain ToneTraditional;
+    term ToneModernExample;
+    term ToneTraditionalExample;
     plain SpellCheck;
     plain SpellCheckDescription;
     plain BracketShortcuts;
@@ -65,6 +67,7 @@ samples! {
     plain BrowserFixDescription;
     plain LanguagesCard;
     plain TestPad;
+    plain TestPadPlaceholder;
     term TestPadExampleTelex;
     term TestPadExampleVni;
     term TestPadExampleBrackets;

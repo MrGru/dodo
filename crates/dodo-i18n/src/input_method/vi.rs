@@ -7,7 +7,7 @@ use super::Text;
 pub(crate) fn text(text: Text) -> Cow<'static, str> {
     match text {
         Text::Description => {
-            "Cấu hình nhập bàn phím, ngôn ngữ và cách gõ.".into()
+            "Bộ gõ Telex/VNI viết bằng Rust cho macOS & Windows, dùng trong mọi ứng dụng.".into()
         }
         Text::AccessibilityRequired => "Cần quyền Trợ năng (macOS)".into(),
         Text::AccessibilityRequiredDescription => {
@@ -16,8 +16,8 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::OpenAccessibilitySettings => "Mở cài đặt Trợ năng".into(),
         Text::CurrentLanguage => "Ngôn ngữ nhập hiện tại".into(),
         Text::SwitchShortcut => "Phím tắt chuyển".into(),
-        Text::BeepDescription => "Phát âm thanh khi ngôn ngữ nhập thay đổi.".into(),
-        Text::VietnameseInput => "Gõ tiếng Việt".into(),
+        Text::BeepDescription => "Phát âm thanh khi đổi ngôn ngữ".into(),
+        Text::VietnameseInput => "Bộ gõ tiếng Việt (Telex / VNI)".into(),
         Text::VietnameseInputDescription => "Cấu hình cách gõ tiếng Việt.".into(),
         Text::StorageProblem => "Tệp thiết lập".into(),
         Text::StoreError(detail) => {
@@ -50,32 +50,34 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         }
         Text::Scheme => "Kiểu gõ".into(),
         Text::SchemeDescription => {
-            "Telex bỏ dấu bằng chữ (aa, ow, s, f); VNI bỏ dấu bằng số (a6, o7, 1, 2).".into()
+            "Telex bỏ dấu bằng chữ (aa, s); VNI bằng số (a6, 1)".into()
         }
         Text::Telex => "Telex".into(),
         Text::Vni => "VNI".into(),
         Text::TonePlacement => "Vị trí dấu thanh".into(),
         Text::TonePlacementDescription => {
-            "Kiểu mới đặt dấu trên nguyên âm chính (hoà); kiểu cũ đặt trên nguyên âm đầu (hòa).".into()
+            "Kiểu mới (hoà) hoặc kiểu cũ (hòa)".into()
         }
-        Text::ToneModern => "Kiểu mới (hoà)".into(),
-        Text::ToneTraditional => "Kiểu cũ (hòa)".into(),
-        Text::SpellCheck => "Kiểm tra chính tả".into(),
+        Text::ToneModern => "Kiểu mới".into(),
+        Text::ToneTraditional => "Kiểu cũ".into(),
+        Text::ToneModernExample => "hoà".into(),
+        Text::ToneTraditionalExample => "hòa".into(),
+        Text::SpellCheck => "Nhận biết từ tiếng Anh".into(),
         Text::SpellCheckDescription => {
-            "Giữ nguyên từ tiếng Anh khi nội dung không phải tiếng Việt hợp lệ.".into()
+            "Giữ nguyên từ đã gõ khi không phải tiếng Việt hợp lệ".into()
         }
-        Text::BracketShortcuts => "Phím ngoặc".into(),
+        Text::BracketShortcuts => "Phím ngoặc [ ] → ơ ư".into(),
         Text::BracketShortcutsDescription => {
-            "Trong Telex, [ và ] gõ ơ và ư — cách duy nhất để gõ ươ (thuở, huơ).".into()
+            "Trong Telex, là cách gõ thuở và huơ".into()
         }
-        Text::ActiveLanguages => "Ngôn ngữ".into(),
+        Text::ActiveLanguages => "Ngôn ngữ đang bật".into(),
         Text::ActiveLanguagesDescription => {
-            "Chọn các ngôn ngữ có trong menu và được phím tắt chuyển đổi sử dụng.".into()
+            "Có ở nút chuyển trên thanh tiêu đề và trong menu".into()
         }
         Text::LanguageDescription => "Chọn ngôn ngữ nhập hiện tại.".into(),
         Text::LanguageSwitch => "Chuyển ngôn ngữ".into(),
         Text::LanguageSwitchDescription => {
-            "Luân chuyển các ngôn ngữ đang bật. Nhấp vào phím tắt rồi nhấn tổ hợp phím bạn muốn.".into()
+            "Nhấp vào phím rồi nhấn tổ hợp mới".into()
         }
         Text::ShortcutBeep => "Âm báo khi chuyển".into(),
         Text::ShortcutSpace => "Phím cách".into(),
@@ -101,7 +103,8 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
             "Xử lý các trình duyệt và bảng tính vẫn bôi đen gợi ý tự động trong lúc bạn gõ.".into()
         }
         Text::LanguagesCard => "Ngôn ngữ và chuyển đổi".into(),
-        Text::TestPad => "Gõ thử".into(),
+        Text::TestPad => "Gõ thử Telex / VNI".into(),
+        Text::TestPadPlaceholder => "Gõ thử tiếng Việt ngay tại đây…".into(),
         Text::TestPadExampleTelex => "xin chaof → xin chào".into(),
         Text::TestPadExampleVni => "xin chao2 → xin chào".into(),
         Text::TestPadExampleBrackets => "[ ] → ơ ư".into(),

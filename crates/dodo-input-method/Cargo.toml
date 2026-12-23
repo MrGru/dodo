@@ -17,6 +17,7 @@ dodo-ime-core = { path = "../dodo-ime-core" }
 # Every string the Input method pane and its status banner show. The `gpui`
 # feature brings `t()` and the active-language global with it.
 dodo-i18n = { path = "../dodo-i18n", features = ["gpui"] }
+dodo-ui = { path = "../dodo-ui" }
 # `input-method.json` lives under `data_dir()`. `src/paths.rs` here is the seam
 # that resolves the host; see its module doc.
 dodo-paths = { path = "../dodo-paths" }

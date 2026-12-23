@@ -224,6 +224,7 @@ fn edge_to_edge(view: View) -> bool {
             | View::Cleaner
             | View::JsonFormatter
             | View::EncoderDecoder
+            | View::InputMethod
     )
 }
 

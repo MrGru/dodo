@@ -11,12 +11,11 @@
 //! user clicked something. A control that reads the global every frame shows
 //! whatever has arrived.
 //!
-//! That is also why the two either/or settings are segmented [`ButtonGroup`]s
-//! rather than the dropdowns the settings page used: a dropdown owns an
+//! That is also why the either/or settings are [`segmented`] controls rather
+//! than the dropdowns the settings page used: a dropdown owns an
 //! `Entity<SelectState>` whose selected row is a second copy of the setting, and
-//! the copy is what would drift. A `ButtonGroup` in its default `multiple(false)`
-//! mode is single-select and holds nothing — it reads the live setting each frame
-//! to decide which segment is `primary`.
+//! the copy is what would drift. A segmented control holds nothing — it is told
+//! the live setting each frame.
 //!
 //! The shortcut recorder is the one thing here with fields, and it is the
 //! exception that proves the rule: what it holds is *what the user is doing right
@@ -34,20 +33,19 @@
 //! `dodo_ime_core` in-process would be a second copy that could pass while the
 //! listener is broken. Its text is not a setting and is not persisted.
 //!
-use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
+use dodo_ui::{ghost, pane_title, scaled, segmented, tag, track};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, IconName, Selectable as _, Sizable as _, StyledExt as _, h_flex,
-    v_flex,
+    ActiveTheme, Disableable as _, Selectable as _, StyledExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use dodo_ime_core::LanguageId;
 
-use crate::i18n::{Str, input_method, shell, t};
+use crate::i18n::{Language, LanguageExt as _, Str, input_method, shell, t};
 #[cfg(target_os = "macos")]
 use crate::models::event_tap::EventTapStatus;
 use crate::models::keyboard_hook::KeyboardHookStatus;
@@ -83,6 +81,9 @@ pub struct InputMethodView {
     unsupported_key: bool,
     /// The typing test pad. See the module docs.
     test_pad: Entity<InputState>,
+    /// The language [`Self::test_pad`]'s placeholder was last drawn in: the
+    /// field keeps the text it was given.
+    language: Language,
     /// Cancels recording when the field loses focus. Held because a
     /// [`Subscription`] stops the moment it is dropped, and a field left saying
     /// "press a combination…" while the keyboard has gone somewhere else is a
@@ -105,8 +106,23 @@ impl InputMethodView {
             recording: false,
             held: ShortcutModifiers::NONE,
             unsupported_key: false,
-            test_pad: cx.new(|cx| InputState::new(window, cx)),
+            test_pad: {
+                let placeholder = t(input_method::Text::TestPadPlaceholder, cx);
+                cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
+            },
+            language: Language::current(cx),
             _blur: blur,
+        }
+    }
+
+    fn sync_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let language = Language::current(cx);
+        if language != self.language {
+            self.language = language;
+            let placeholder = t(input_method::Text::TestPadPlaceholder, cx);
+            self.test_pad.update(cx, |state, cx| {
+                state.set_placeholder(placeholder, window, cx)
+            });
         }
     }
 
@@ -123,10 +139,11 @@ impl InputMethodView {
             .text_color(cx.theme().danger)
             .child(
                 div()
-                    .font_bold()
+                    .text_size(scaled(12.5))
+                    .font_semibold()
                     .child(t(input_method::Text::StorageProblem, cx)),
             )
-            .child(div().text_sm().child(t(problem, cx)))
+            .child(div().text_size(scaled(11.5)).child(t(problem, cx)))
     }
 
     /// A settings card on the sidebar surface, with an optional small title —
@@ -141,15 +158,14 @@ impl InputMethodView {
             .bg(cx.theme().sidebar)
             .border_1()
             .border_color(cx.theme().border)
-            .when_some(title, |this, title| {
-                this.child(div().text_size(px(12.)).font_semibold().child(t(title, cx)))
-            })
+            .children(title.map(|title| pane_title(t(title, cx))))
     }
 
     /// A muted one-line description under a label.
     fn note(text: Str, cx: &App) -> impl IntoElement {
         div()
-            .text_size(px(11.5))
+            .text_size(scaled(11.5))
+            .line_height(relative(1.4))
             .text_color(cx.theme().muted_foreground)
             .child(t(text, cx))
     }
@@ -168,7 +184,13 @@ impl InputMethodView {
                     .flex_1()
                     .min_w(px(160.))
                     .gap_0p5()
-                    .child(div().text_size(px(12.5)).font_medium().child(t(label, cx)))
+                    .child(
+                        div()
+                            .text_size(scaled(12.5))
+                            .line_height(relative(1.4))
+                            .font_medium()
+                            .child(t(label, cx)),
+                    )
                     .child(Self::note(description, cx)),
             )
             .child(div().flex_shrink_0().child(control))
@@ -207,7 +229,8 @@ impl InputMethodView {
                     .gap_1()
                     .child(
                         div()
-                            .font_bold()
+                            .text_size(scaled(12.5))
+                            .font_semibold()
                             .text_color(cx.theme().danger)
                             .child(t(input_method::Text::AccessibilityRequired, cx)),
                     )
@@ -218,10 +241,13 @@ impl InputMethodView {
             )
             .child(
                 div().flex_shrink_0().child(
-                    Button::new("input-method-open-accessibility")
-                        .outline()
-                        .label(t(input_method::Text::OpenAccessibilitySettings, cx))
-                        .on_click(|_, _, cx| InputMethod::open_accessibility_settings(cx)),
+                    ghost(
+                        "input-method-open-accessibility",
+                        t(input_method::Text::OpenAccessibilitySettings, cx),
+                        false,
+                        cx,
+                    )
+                    .on_click(|_, _, cx| InputMethod::open_accessibility_settings(cx)),
                 ),
             )
     }
@@ -236,24 +262,31 @@ impl InputMethodView {
             .gap_1()
             .children(LanguageId::ALL.map(|language| {
                 let enabled = active.contains(language);
+                // Keyboard language names are endonyms, so they deliberately
+                // stay recognizable regardless of dodo's display language.
+                let name = SharedString::from(language_label(language));
+                let code = language.code().to_uppercase();
+                let chip = if enabled {
+                    tag(format!("✓ {code}"), Some(cx.theme().primary), cx)
+                } else {
+                    tag(code, None, cx)
+                };
                 Button::new(SharedString::from(format!(
                     "input-method-active-language-{}",
                     language.code()
                 )))
-                .xsmall()
-                // Keyboard language names are endonyms, so they deliberately
-                // stay recognizable regardless of dodo's display language.
-                .label(SharedString::from(language_label(language)))
+                .ghost()
+                .h_auto()
+                .p_0()
+                .rounded(px(5.))
+                .accessibility_label(name.clone())
+                .tooltip(name)
                 .selected(enabled)
-                .map(|button| {
-                    if enabled {
-                        button.primary().icon(IconName::Check)
-                    } else {
-                        button.outline()
-                    }
-                })
+                // The chip carries its own ground.
+                .bg(transparent_black())
                 .disabled(enabled && count == 1)
                 .on_click(move |_, _, cx| InputMethod::set_language_enabled(language, !enabled, cx))
+                .child(chip)
             }))
     }
 
@@ -262,25 +295,21 @@ impl InputMethodView {
     fn language_choice(cx: &App) -> impl IntoElement {
         let current = InputMethod::language(cx);
         let languages: Vec<LanguageId> = InputMethod::active_languages(cx).iter().collect();
-        ButtonGroup::new("input-method-language")
-            .outline()
-            .compact()
-            .small()
-            .children(languages.iter().map(|&language| {
-                let selected = language == current;
-                let button = Button::new(SharedString::from(format!(
-                    "input-method-language-{}",
-                    language.code()
-                )))
-                .label(SharedString::from(language_label(language)))
-                .selected(selected);
-                if selected { button.primary() } else { button }
-            }))
-            .on_click(move |selected: &Vec<usize>, _, cx| {
-                if let Some(&language) = selected.first().and_then(|&ix| languages.get(ix)) {
+        let selected = languages.iter().position(|&language| language == current);
+        segmented(
+            "input-method-language",
+            languages
+                .iter()
+                .map(|&language| (language_label(language).into(), None))
+                .collect::<Vec<_>>(),
+            selected.unwrap_or_default(),
+            move |ix, _, cx| {
+                if let Some(&language) = languages.get(ix) {
                     InputMethod::set_language(language, cx);
                 }
-            })
+            },
+            cx,
+        )
     }
 
     /// The shortcut recorder, drawn as a keycap. Its focus handle is what
@@ -306,13 +335,13 @@ impl InputMethodView {
             .px(px(11.))
             .py(px(5.))
             .rounded(px(7.))
-            .bg(theme.background)
+            .bg(theme.popover)
             .border_1()
             .border_b_2()
             .border_color(if self.recording { accent } else { edge })
             .hover(move |this| this.border_color(accent))
             .font_family(theme.mono_font_family.clone())
-            .text_size(px(12.))
+            .text_size(scaled(12.))
             .text_color(if self.recording {
                 accent
             } else {
@@ -484,65 +513,47 @@ impl InputMethodView {
     /// language, so `input_method::Text::Telex` and `…Vni` both answer `_`.
     fn scheme_choice(cx: &App) -> impl IntoElement {
         let current = InputMethod::settings(cx).scheme;
-        ButtonGroup::new("input-method-scheme")
-            .outline()
-            .compact()
-            .small()
-            .children(Scheme::ALL.map(|scheme| {
-                let selected = scheme == current;
+        segmented(
+            "input-method-scheme",
+            Scheme::ALL.map(|scheme| {
                 let label = match scheme {
                     Scheme::Telex => input_method::Text::Telex,
                     Scheme::Vni => input_method::Text::Vni,
                 };
-                let id = match scheme {
-                    Scheme::Telex => "input-method-scheme-telex",
-                    Scheme::Vni => "input-method-scheme-vni",
-                };
-                let button = Button::new(id).label(t(label, cx)).selected(selected);
-                // Leaving the group's variant unset lets the chosen segment
-                // carry `primary` while the rest stay default — a selection
-                // that reads at a glance, unlike outline's own faint tint.
-                if selected { button.primary() } else { button }
-            }))
-            // The index is into `Scheme::ALL`, which is what built the segments,
-            // so the two cannot disagree about which is which. An index past the
-            // end is dropped rather than defaulting to Telex: a stray one should
-            // change nothing, not silently reset the user's scheme.
-            .on_click(|selected: &Vec<usize>, _, cx| {
-                if let Some(scheme) = selected
-                    .first()
-                    .and_then(|&ix| Scheme::ALL.get(ix).copied())
-                {
+                (t(label, cx), None)
+            }),
+            usize::from(current != Scheme::ALL[0]),
+            // The index is into `Scheme::ALL`, which is what built the
+            // segments, so the two cannot disagree about which is which.
+            |ix, _, cx| {
+                if let Some(&scheme) = Scheme::ALL.get(ix) {
                     InputMethod::set_scheme(scheme, cx);
                 }
-            })
+            },
+            cx,
+        )
     }
 
     /// Where the tone mark sits in a syllable that could take it in two places.
     fn tone_choice(cx: &App) -> impl IntoElement {
         let current = InputMethod::settings(cx).tone_placement;
-        ButtonGroup::new("input-method-tone")
-            .outline()
-            .compact()
-            .small()
-            .children(Tone::ALL.map(|tone| {
-                let selected = tone == current;
+        segmented(
+            "input-method-tone",
+            Tone::ALL.map(|tone| {
                 let label = match tone {
-                    Tone::Modern => input_method::Text::ToneModern,
-                    Tone::Traditional => input_method::Text::ToneTraditional,
+                    Tone::Modern => input_method::Text::ToneModernExample,
+                    Tone::Traditional => input_method::Text::ToneTraditionalExample,
                 };
-                let id = match tone {
-                    Tone::Modern => "input-method-tone-modern",
-                    Tone::Traditional => "input-method-tone-traditional",
-                };
-                let button = Button::new(id).label(t(label, cx)).selected(selected);
-                if selected { button.primary() } else { button }
-            }))
-            .on_click(|selected: &Vec<usize>, _, cx| {
-                if let Some(tone) = selected.first().and_then(|&ix| Tone::ALL.get(ix).copied()) {
+                (t(label, cx), None)
+            }),
+            usize::from(current != Tone::ALL[0]),
+            |ix, _, cx| {
+                if let Some(&tone) = Tone::ALL.get(ix) {
                     InputMethod::set_tone_placement(tone, cx);
                 }
-            })
+            },
+            cx,
+        )
     }
 
     /// The live typing test pad: the template's bezel around an elevated
@@ -579,28 +590,34 @@ impl InputMethodView {
                             .justify_between()
                             .gap_2()
                             .child(
-                                div()
-                                    .text_size(px(11.5))
+                                h_flex()
+                                    .gap_1p5()
+                                    .text_size(scaled(11.5))
                                     .font_semibold()
                                     .text_color(theme.primary)
+                                    .child(
+                                        svg()
+                                            .path(KEYBOARD_ICON)
+                                            .size(px(13.))
+                                            .text_color(theme.primary),
+                                    )
                                     .child(t(input_method::Text::TestPad, cx)),
                             )
-                            .child(h_flex().flex_wrap().gap_1().children(examples.iter().map(
-                                |example| {
-                                    let color = theme.muted_foreground;
-                                    Tag::custom(color.opacity(0.14), color, color.opacity(0.))
-                                        .small()
-                                        .rounded(px(5.))
-                                        .child(
-                                            div()
-                                                .text_size(px(10.5))
-                                                .font_family(theme.mono_font_family.clone())
-                                                .child(t(example.clone(), cx)),
-                                        )
-                                },
-                            ))),
+                            .child(
+                                h_flex().flex_wrap().gap_1().children(
+                                    examples
+                                        .iter()
+                                        .map(|example| tag(t(example.clone(), cx), None, cx)),
+                                ),
+                            ),
                     )
-                    .child(Input::new(&self.test_pad))
+                    .child(
+                        Input::new(&self.test_pad)
+                            .h(px(36.))
+                            .bg(track(cx))
+                            .border_color(theme.border)
+                            .text_size(scaled(13.)),
+                    )
                     .when_some(test_pad_note(cx), |this, note| {
                         this.child(Self::note(note, cx))
                     }),
@@ -761,6 +778,9 @@ fn page_root() -> Div {
     v_flex().w_full()
 }
 
+/// `icons/keyboard.svg`, the tool's own icon in the rail.
+const KEYBOARD_ICON: &str = "icons/keyboard.svg";
+
 /// Below this a card stops sharing its row and the two stack, which is the
 /// template's one-column narrow layout.
 const CARD_MIN_WIDTH: f32 = 300.;
@@ -792,28 +812,41 @@ fn pad_note(running: bool, language: LanguageId) -> Option<input_method::Text> {
 }
 
 impl Render for InputMethodView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_language(window, cx);
         // Header: title and subtitle, the current language held to the right.
-        let root = page_root().max_w(px(960.)).mx_auto().gap_4().child(
-            h_flex()
-                .flex_wrap()
-                .items_end()
-                .justify_between()
-                .gap(px(10.))
-                .child(
-                    v_flex()
-                        .min_w_0()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_size(px(17.))
-                                .font_bold()
-                                .child(t(shell::Text::InputMethod, cx)),
-                        )
-                        .child(Self::note(input_method::Text::Description.into(), cx)),
-                )
-                .child(Self::language_choice(cx)),
-        );
+        let root = page_root()
+            .max_w(px(960.))
+            .mx_auto()
+            .px_6()
+            .py_5()
+            .gap_4()
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .items_end()
+                    .justify_between()
+                    .gap(px(10.))
+                    .child(
+                        v_flex()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(scaled(17.))
+                                    .line_height(relative(1.4))
+                                    .font_bold()
+                                    .child(t(shell::Text::InputMethod, cx)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(scaled(12.5))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(t(input_method::Text::Description, cx)),
+                            ),
+                    )
+                    .child(Self::language_choice(cx)),
+            );
 
         // The accessibility grant is macOS's; the row is shown only while it is
         // missing and vanishes once granted (the window-activation re-check in
@@ -851,7 +884,7 @@ impl Render for InputMethodView {
             .when_some(self.recorder_hint(), |this, hint| {
                 this.child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(scaled(11.5))
                         .text_color(cx.theme().danger)
                         .child(t(hint, cx)),
                 )
@@ -890,7 +923,7 @@ impl Render for InputMethodView {
         let root = root.child(
             h_flex()
                 .flex_wrap()
-                .items_start()
+                .items_stretch()
                 .gap(px(14.))
                 .child(languages)
                 .child(engine),

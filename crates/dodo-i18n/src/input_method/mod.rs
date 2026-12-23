@@ -61,6 +61,10 @@ pub enum Text {
     TonePlacementDescription,
     ToneModern,
     ToneTraditional,
+    /// The segments of the tone control: the same word marked each way, the
+    /// same in every language.
+    ToneModernExample,
+    ToneTraditionalExample,
     SpellCheck,
     SpellCheckDescription,
     BracketShortcuts,
@@ -92,6 +96,7 @@ pub enum Text {
     // The redesigned pane: its two cards' titles and the typing test pad.
     LanguagesCard,
     TestPad,
+    TestPadPlaceholder,
     TestPadExampleTelex,
     TestPadExampleVni,
     TestPadExampleBrackets,
