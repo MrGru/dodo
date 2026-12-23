@@ -6,6 +6,8 @@
 //! for one string per row. So a row's **id is its JSON Pointer** and its
 //! **label is the value as drawn** (`"Dodo"`, `42`, `{3}`); the key is the
 //! pointer's last segment and the colour follows from the label's first byte.
+//! (An array element's segment is written `~[3`, which no escaped key can be,
+//! so a row knows an index from the key `"3"` without its parent.)
 //! Nothing is looked up beside the tree, so the two cannot disagree, and the
 //! pointer stays the same across edits, which is what lets a collapsed branch
 //! stay collapsed while the user types.
@@ -110,7 +112,7 @@ fn item(pointer: String, value: &Value, collapsed: &HashSet<SharedString>) -> Tr
         Value::Array(list) => list
             .iter()
             .enumerate()
-            .map(|(ix, child)| item(format!("{pointer}/{ix}"), child, collapsed))
+            .map(|(ix, child)| item(format!("{pointer}/{INDEX_MARK}{ix}"), child, collapsed))
             .collect(),
         _ => Vec::new(),
     };
@@ -135,16 +137,40 @@ fn item(pointer: String, value: &Value, collapsed: &HashSet<SharedString>) -> Tr
         .children(children)
 }
 
+/// Opens an array element's segment. RFC 6901 leaves a `~` in a key followed
+/// by `0` or `1` only.
+const INDEX_MARK: &str = "~[";
+
 /// RFC 6901: `~` and `/` inside a key.
 fn escape(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
 
-/// The key a row is drawn with: the pointer's last segment, or `None` for the
-/// root. An array element's key is its index.
-pub(crate) fn key(pointer: &str) -> Option<String> {
+/// What a row is called, read back from the pointer's last segment.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Key {
+    /// An object's key as the document spells it, quotes and escapes included.
+    Name(String),
+    /// An array element's position.
+    Index(String),
+}
+
+/// `None` for the root.
+pub(crate) fn key(pointer: &str) -> Option<Key> {
     let (_, last) = pointer.rsplit_once('/')?;
-    Some(last.replace("~1", "/").replace("~0", "~"))
+    Some(match last.strip_prefix(INDEX_MARK) {
+        Some(ix) => Key::Index(ix.into()),
+        None => Key::Name(Value::from(last.replace("~1", "/").replace("~0", "~")).to_string()),
+    })
+}
+
+/// How many keys the document's objects have, at every depth.
+pub(crate) fn count_keys(value: &Value) -> usize {
+    match value {
+        Value::Object(map) => map.len() + map.values().map(count_keys).sum::<usize>(),
+        Value::Array(list) => list.iter().map(count_keys).sum(),
+        _ => 0,
+    }
 }
 
 /// How a row's value is coloured, read back from its label.
@@ -206,9 +232,10 @@ mod tests {
         let list = &root.children[0];
         assert_eq!(list.id.as_ref(), "/a~1b~0c");
         assert!(!list.is_expanded());
-        assert_eq!(key(&list.id).as_deref(), Some("a/b~c"));
-        assert_eq!(list.children[1].id.as_ref(), "/a~1b~0c/1");
-        assert_eq!(key(&list.children[1].id).as_deref(), Some("1"));
+        assert_eq!(key(&list.id), Some(Key::Name("\"a/b~c\"".into())));
+        assert_eq!(key(&list.children[1].id), Some(Key::Index("1".into())));
+        assert_eq!(key("/1"), Some(Key::Name("\"1\"".into())));
+        assert_eq!(count_keys(&value), 3);
         assert_eq!(key(""), None);
 
         let labels: Vec<_> = root.children.iter().map(|i| i.label.to_string()).collect();

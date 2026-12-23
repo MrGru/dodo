@@ -25,6 +25,7 @@ samples! {
     plain RawOnly;
     with ValidBadge { size: DETAIL.into() } [DETAIL];
     with InvalidBadge { line: NUMBER, column: 77 } [NUMBER_TEXT, "77"];
+    with KeyCount(NUMBER) [NUMBER_TEXT];
     plain TreePlaceholder;
     with InvalidJson { line: NUMBER, column: 77, detail: DETAIL.into() } [NUMBER_TEXT, "77", DETAIL];
 }

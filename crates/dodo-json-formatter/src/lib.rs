@@ -5,7 +5,8 @@
 //!
 //! Tabs, their order, dragging them between groups, splitting and closing are
 //! all gpui-component's `DockArea`; this crate only supplies the panel
-//! ([`tab`]) and decides **where a pasted document lands**:
+//! ([`tab`]) and the look of the tab strip ([`strip`]), and decides **where a
+//! pasted document lands**:
 //!
 //! - In an editor that has text, `Cmd+V` / `Ctrl+V` is the editor's own paste.
 //! - In an empty tab's editor, a JSON document fills that tab, formatted.
@@ -33,6 +34,7 @@ use dodo_i18n as i18n;
 
 mod outline;
 mod persist;
+mod strip;
 mod tab;
 
 pub use persist::load;
@@ -40,13 +42,13 @@ pub use persist::load;
 #[cfg(test)]
 mod tests;
 
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::dialog::DialogButtonProps;
 use gpui_kit::component::dock::{
-    DockArea, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget, PaneRef, PanelId,
-    PanelStyle, panel_handle, register_panel,
+    DockArea, DockEvent, DockLayout, DockPlacement, InsertTarget, PaneRef, PanelId, panel_handle,
+    register_panel,
 };
-use gpui_kit::component::{ActiveTheme, WindowExt as _};
 use gpui_kit::*;
 
 use crate::i18n::{json_formatter, t};
@@ -110,13 +112,8 @@ pub struct JsonFormatter {
 
 impl JsonFormatter {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (dock, skin) = DockSkin::dock_area("json-formatter", None, window, cx);
-        skin.set_panel_style(PanelStyle::TabBar, cx);
-        skin.set_close_button_visible(true, cx);
-        skin.set_toggle_button_visible(false, cx);
-
         let mut this = Self {
-            dock,
+            dock: strip::dock_area(window, cx),
             tabs: Vec::new(),
             last: None,
             next_number: 1,
@@ -380,10 +377,15 @@ impl JsonFormatter {
             .or_else(|| self.tabs.first().cloned())?;
         let tab = tab.read(cx);
         let title = t(json_formatter::Text::TabTitle(tab.number), cx);
-        Some(match tab.badge_text(cx) {
-            Some(badge) => format!("{title} · {badge}").into(),
-            None => title,
-        })
+        let parts = [Some(title), tab.badge_text(cx), tab.key_count(cx)];
+        Some(
+            parts
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · ")
+                .into(),
+        )
     }
 
     /// Takes the clipboard if it holds a JSON document. `false` leaves the
@@ -411,9 +413,6 @@ impl Render for JsonFormatter {
         div()
             .size_full()
             .overflow_hidden()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &PasteJson, window, cx| {

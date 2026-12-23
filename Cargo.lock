@@ -1916,6 +1916,7 @@ name = "dodo-json-formatter"
 version = "0.1.0"
 dependencies = [
  "dodo-i18n",
+ "dodo-ui",
  "gpui-kit",
  "serde",
  "serde_json",

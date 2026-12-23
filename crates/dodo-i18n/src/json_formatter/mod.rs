@@ -48,6 +48,8 @@ pub enum Text {
         line: usize,
         column: usize,
     },
+    /// "{count} keys" — the document's size in the status bar.
+    KeyCount(usize),
     /// The tree pane before the document has ever parsed.
     TreePlaceholder,
     /// serde_json's message is third-party English and is kept verbatim.

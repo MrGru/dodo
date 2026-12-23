@@ -14,26 +14,23 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants};
+use dodo_ui::{code_editor, faint, ghost, primary, scaled, segmented, surface, tag};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{
     BasePanel, Panel, PanelControl, PanelEvent, PanelInfo, PanelState, TabGroup,
 };
 use gpui_kit::component::highlighter::{Diagnostic, DiagnosticSeverity};
-use gpui_kit::component::input::{Editor, EditorState, InputEvent, Paste, Position};
+use gpui_kit::component::input::{EditorState, InputEvent, Paste, Position};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
-use gpui_kit::component::tag::Tag;
 use gpui_kit::component::tree::{TreeEvent, TreeState, tree};
-use gpui_kit::component::{
-    ActiveTheme, Icon, IconName, IndexPath, Selectable as _, Sizable, StyledExt as _, h_flex,
-    v_flex,
-};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, IndexPath, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::{Language, LanguageExt, Str, json_formatter, shared, t};
-use crate::outline::{self, Kind, Rewrite, Validity};
+use crate::outline::{self, Key, Kind, Rewrite, Validity};
 use crate::persist::{MAX_TAB_BYTES, TAB_PANEL};
 use crate::{JsonFormatter, TabData, is_json_document};
 
@@ -46,9 +43,14 @@ pub(crate) const CHECK_DELAY: Duration = Duration::from_millis(150);
 /// Below this window width the tree goes under the editor instead of beside it.
 const NARROW_WIDTH: f32 = 960.;
 
-/// One tree level's indent, and the row's own left padding.
-const TREE_INDENT: f32 = 14.;
-const TREE_PADDING: f32 = 8.;
+/// One tree level's indent, the pane's side padding, and a row's height: the
+/// design's 12px text at a line height of 1.75.
+const TREE_INDENT: f32 = 16.;
+const TREE_PADDING: f32 = 14.;
+const TREE_ROW_HEIGHT: f32 = 21.;
+
+/// The indent dropdown's width, which holds its longest label.
+const INDENT_WIDTH: f32 = 150.;
 
 /// A code editor, its toolbar and, unless switched to Raw Only, a tree of the
 /// document. Format, Minify and Sort Keys rewrite the editor in place; invalid
@@ -70,6 +72,8 @@ pub(crate) struct JsonTab {
     pub(crate) error: Option<Str>,
     /// What the badge says, as of the last check.
     pub(crate) validity: Validity,
+    /// The keys in the document, while it is valid.
+    keys: usize,
     /// The view switch: the editor alone rather than beside the tree.
     pub(crate) raw_only: bool,
     pub(crate) tree: Entity<TreeState>,
@@ -155,6 +159,7 @@ impl JsonTab {
             indent,
             error: None,
             validity: Validity::Empty,
+            keys: 0,
             raw_only: false,
             tree,
             has_tree: false,
@@ -216,7 +221,7 @@ impl JsonTab {
         });
     }
 
-    fn offers_close(&self, cx: &App) -> bool {
+    pub(crate) fn offers_close(&self, cx: &App) -> bool {
         self.workspace
             .upgrade()
             .is_some_and(|workspace| workspace.read(cx).tabs.len() > 1)
@@ -374,6 +379,7 @@ impl JsonTab {
         let text = self.input.read(cx).value().to_string();
         let (validity, value) = outline::check(&text);
         self.validity = validity;
+        self.keys = value.as_ref().map_or(0, outline::count_keys);
         match (validity, value) {
             (Validity::Empty, _) => self.set_tree(None, cx),
             (_, Some(value)) => {
@@ -437,6 +443,11 @@ impl JsonTab {
     /// The badge's caption, for the shell's status bar.
     pub(crate) fn badge_text(&self, cx: &App) -> Option<SharedString> {
         self.badge(cx).map(|(text, _)| text)
+    }
+
+    /// "11 keys", for the status bar; `None` for a document without any.
+    pub(crate) fn key_count(&self, cx: &App) -> Option<SharedString> {
+        (self.keys > 0).then(|| t(json_formatter::Text::KeyCount(self.keys), cx))
     }
 
     /// Tells the workspace this is the tab a paste from outside it should
@@ -517,8 +528,9 @@ impl Panel for JsonTab {
         let offers_close = self.offers_close(cx);
         h_flex()
             .id(("json-tab-title", self.number))
-            .items_center()
-            .gap_2()
+            .gap_1()
+            .text_size(scaled(12.))
+            .font_weight(FontWeight::MEDIUM)
             .child(t(json_formatter::Text::TabTitle(self.number), cx))
             .when(offers_close, |this| {
                 let (aux_workspace, aux_tab) = (workspace.clone(), tab.clone());
@@ -538,6 +550,7 @@ impl Panel for JsonTab {
                         })
                         .xsmall()
                         .ghost()
+                        .text_color(faint(cx))
                         .tab_stop(false)
                         .on_click(move |_, window, cx| {
                             // Closing must not also select the tab.
@@ -601,9 +614,6 @@ impl Render for JsonTab {
 
         v_flex()
             .size_full()
-            .px_2()
-            .pb_2()
-            .gap_2()
             .track_focus(&self.focus)
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.mark_last_used(cx)))
             // Capture phase: the editor's own `Paste` handler is deeper and
@@ -619,13 +629,14 @@ impl Render for JsonTab {
                 |this, error| {
                     this.child(
                         div()
-                            .rounded(cx.theme().radius)
-                            .border_1()
-                            .border_color(cx.theme().danger)
+                            .w_full()
+                            .flex_shrink_0()
+                            .border_b_1()
+                            .border_color(cx.theme().border)
                             .bg(cx.theme().danger.opacity(0.1))
                             .text_color(cx.theme().danger)
-                            .text_sm()
-                            .px_3()
+                            .text_size(scaled(12.))
+                            .px(px(14.))
                             .py_2()
                             .child(error),
                     )
@@ -637,134 +648,110 @@ impl Render for JsonTab {
 
 impl JsonTab {
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let rewrite_button = |id: &'static str, label: SharedString, rewrite: Rewrite| {
-            Button::new(id)
-                .label(label)
-                .small()
-                .when(rewrite == Rewrite::Format, |button| button.primary())
-                .when(rewrite != Rewrite::Format, |button| button.outline())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.rewrite(rewrite, window, cx);
-                }))
+        let on_rewrite = |rewrite: Rewrite| {
+            cx.listener(move |this, _: &ClickEvent, window, cx| this.rewrite(rewrite, window, cx))
         };
-        let badge = self.badge(cx).map(|(label, color)| {
-            Tag::custom(color.opacity(0.14), color, color.opacity(0.))
-                .small()
-                .rounded(px(5.))
-                .child(
-                    div()
-                        .font_semibold()
-                        .text_size(px(10.5))
-                        .font_family(cx.theme().mono_font_family.clone())
-                        .child(label),
-                )
-        });
+        let theme = cx.theme();
+        let indent = Select::new(&self.indent)
+            .small()
+            .title_prefix(format!("{} ", t(json_formatter::Text::IndentLabel, cx)))
+            .icon(
+                Icon::new(IconName::ChevronsUpDown)
+                    .size(px(12.))
+                    .text_color(faint(cx)),
+            )
+            .menu_width(px(150.))
+            .h(px(28.))
+            .px(px(10.))
+            .bg(theme.secondary)
+            .border_color(theme.border)
+            .text_size(scaled(11.5))
+            .text_color(theme.muted_foreground)
+            .font_weight(FontWeight::MEDIUM);
 
         h_flex()
+            .w_full()
+            .flex_shrink_0()
             .flex_wrap()
-            .items_center()
             .justify_between()
-            .gap_2()
+            .gap_2p5()
+            .px(px(14.))
+            .py_2p5()
+            .bg(surface(cx))
+            .border_b_1()
+            .border_color(theme.border)
             .child(
                 h_flex()
                     .flex_wrap()
-                    .items_center()
                     .gap_2()
-                    .child(rewrite_button(
-                        "format-json",
-                        t(shared::Text::FormatButton, cx),
-                        Rewrite::Format,
-                    ))
-                    .child(rewrite_button(
-                        "minify-json",
-                        t(json_formatter::Text::Minify, cx),
-                        Rewrite::Minify,
-                    ))
-                    .child(rewrite_button(
-                        "sort-json-keys",
-                        t(json_formatter::Text::SortKeys, cx),
-                        Rewrite::SortKeys,
-                    ))
                     .child(
-                        div()
-                            .text_sm()
-                            .child(t(json_formatter::Text::IndentLabel, cx)),
+                        primary("format-json", t(shared::Text::FormatButton, cx), false)
+                            .h(px(28.))
+                            .on_click(on_rewrite(Rewrite::Format)),
                     )
-                    .child(Select::new(&self.indent).small().w(px(120.)))
-                    .children(badge),
+                    .child(
+                        ghost(
+                            "minify-json",
+                            t(json_formatter::Text::Minify, cx),
+                            false,
+                            cx,
+                        )
+                        .on_click(on_rewrite(Rewrite::Minify)),
+                    )
+                    .child(
+                        ghost(
+                            "sort-json-keys",
+                            t(json_formatter::Text::SortKeys, cx),
+                            false,
+                            cx,
+                        )
+                        .on_click(on_rewrite(Rewrite::SortKeys)),
+                    )
+                    .child(div().w(scaled(INDENT_WIDTH)).child(indent))
+                    .children(
+                        self.badge(cx)
+                            .map(|(label, color)| tag(label, Some(color), cx)),
+                    ),
             )
             .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .child(self.render_view_switch(cx))
-                    .child(
-                        Button::new("copy-json")
-                            .icon(IconName::Copy)
-                            .label(t(json_formatter::Text::Copy, cx))
-                            .small()
-                            .outline()
-                            .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),
-                    ),
+                h_flex().gap_2().child(self.render_view_switch(cx)).child(
+                    ghost("copy-json", t(json_formatter::Text::Copy, cx), false, cx)
+                        .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),
+                ),
             )
     }
 
-    /// Split Tree | Raw Only, the same single-select `ButtonGroup` shape as
-    /// Mermaid's Code | Split | Preview (its doc says why not `ToggleGroup`).
+    /// Split Tree | Raw Only.
     fn render_view_switch(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let segment = |id: &'static str, label: SharedString, selected: bool| {
-            let button = Button::new(id).label(label).selected(selected);
-            if selected { button.primary() } else { button }
-        };
-        ButtonGroup::new("json-view")
-            .outline()
-            .compact()
-            .small()
-            .child(segment(
-                "json-split-tree",
-                t(json_formatter::Text::SplitTree, cx),
-                !self.raw_only,
-            ))
-            .child(segment(
-                "json-raw-only",
-                t(json_formatter::Text::RawOnly, cx),
-                self.raw_only,
-            ))
-            .on_click(cx.listener(|this, selected: &Vec<usize>, _, cx| {
-                if let Some(index) = selected.first() {
-                    this.set_raw_only(*index == 1, cx);
-                }
-            }))
+        let tab = cx.weak_entity();
+        segmented(
+            "json-view",
+            [
+                (t(json_formatter::Text::SplitTree, cx), None),
+                (t(json_formatter::Text::RawOnly, cx), None),
+            ],
+            usize::from(self.raw_only),
+            move |ix, _, cx| {
+                _ = tab.update(cx, |this, cx| this.set_raw_only(ix == 1, cx));
+            },
+            cx,
+        )
     }
 
     fn render_body(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (radius, border) = (cx.theme().radius, cx.theme().border);
-        let frame = move || {
-            div()
-                .flex_1()
-                .min_h_0()
-                .min_w_0()
-                .rounded(radius)
-                .border_1()
-                .border_color(border)
-        };
-        let editor = frame().child(
-            Editor::new(&self.input)
-                .font_family(cx.theme().mono_font_family.clone())
-                .text_size(cx.theme().mono_font_size)
-                .size_full(),
-        );
+        let pane = || div().flex_1().min_h_0().min_w_0();
+        let editor = pane().child(code_editor(&self.input, cx));
         if self.raw_only {
             return div().flex().flex_1().min_h_0().child(editor);
         }
 
         let narrow = window.viewport_size().width < px(NARROW_WIDTH);
-        let pane = if self.has_tree {
+        let tree = if self.has_tree {
             self.render_tree(cx).into_any_element()
         } else {
             div()
-                .p_3()
-                .text_sm()
+                .px(px(TREE_PADDING))
+                .text_size(scaled(12.))
                 .text_color(cx.theme().muted_foreground)
                 .child(t(json_formatter::Text::TreePlaceholder, cx))
                 .into_any_element()
@@ -774,21 +761,38 @@ impl JsonTab {
             .when(narrow, |this| this.flex_col())
             .flex_1()
             .min_h_0()
-            .gap_2()
             .child(editor)
-            .child(frame().py_1().child(pane))
+            .child(
+                pane()
+                    .map(|this| match narrow {
+                        true => this.border_t_1(),
+                        false => this.border_l_1(),
+                    })
+                    .border_color(cx.theme().border)
+                    // Level with the editor's first line.
+                    .pt(px(7.))
+                    .child(tree),
+            )
     }
 
     fn render_tree(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let mono = theme.mono_font_family.clone();
-        let (muted, key, string, number, literal) = (
-            theme.muted_foreground,
-            theme.cyan,
-            theme.green,
-            theme.yellow,
-            theme.magenta,
+        let syntax = |name: &str, fallback: Hsla| {
+            theme
+                .highlight_theme
+                .style(name)
+                .and_then(|style| style.color)
+                .unwrap_or(fallback)
+        };
+        // The editor's own colours, so a value reads the same on both sides.
+        let (key, string, number, literal) = (
+            syntax("property", theme.cyan),
+            syntax("string", theme.green),
+            syntax("number", theme.yellow),
+            syntax("boolean", theme.magenta),
         );
+        let (punctuation, marker) = (faint(cx), theme.muted_foreground);
         tree(&self.tree, move |ix, entry, _selected, _, _| {
             let item = entry.item();
             let chevron = entry.is_folder().then(|| {
@@ -797,29 +801,39 @@ impl JsonTab {
                 } else {
                     IconName::ChevronRight
                 })
-                .xsmall()
-                .text_color(muted)
+                .size(px(11.))
+                .flex_shrink_0()
+                .text_color(marker)
             });
             let color = match outline::kind(&item.label) {
-                Kind::Container => muted,
+                Kind::Container => punctuation,
                 Kind::String => string,
                 Kind::Number => number,
                 Kind::Literal => literal,
             };
+            let name = outline::key(&item.id).map(|name| match name {
+                Key::Name(name) => (name, key),
+                Key::Index(ix) => (ix, punctuation),
+            });
             ListItem::new(ix)
                 .w_full()
+                .h(scaled(TREE_ROW_HEIGHT))
+                .py_0()
                 .pl(px(TREE_INDENT * entry.depth() as f32 + TREE_PADDING))
                 .pr(px(TREE_PADDING))
                 .child(
                     h_flex()
-                        .gap_1()
+                        .gap_1p5()
                         .font_family(mono.clone())
-                        .text_size(px(12.))
+                        .text_size(scaled(12.))
                         .whitespace_nowrap()
-                        .child(div().w(px(12.)).flex_shrink_0().children(chevron))
-                        .when_some(outline::key(&item.id), |row, name| {
-                            row.child(div().text_color(key).child(name))
-                                .child(div().text_color(muted).child(":"))
+                        .children(chevron)
+                        .when_some(name, |row, (name, color)| {
+                            row.child(
+                                h_flex()
+                                    .child(div().text_color(color).child(name))
+                                    .child(div().text_color(punctuation).child(":")),
+                            )
                         })
                         .child(div().text_color(color).child(item.label.clone())),
                 )

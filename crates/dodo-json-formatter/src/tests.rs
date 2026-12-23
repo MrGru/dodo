@@ -13,8 +13,8 @@ use gpui_kit::component::dock::{BasePanel as _, DockPlacement, PaneRef, PanelId}
 use gpui_kit::component::{IndexPath, Placement, Root, WindowExt as _};
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, Focusable as _, IntoElement,
-    KeyBindingContextPredicate, KeyContext, Modifiers, ParentElement as _, Render, Styled as _,
-    TestAppContext, VisualTestContext, Window, div,
+    KeyBindingContextPredicate, KeyContext, Modifiers, MouseButton, ParentElement as _, Pixels,
+    Point, Render, Styled as _, TestAppContext, VisualTestContext, Window, div, point, px,
 };
 
 use crate::i18n::{Language, LanguageExt as _};
@@ -560,6 +560,51 @@ fn the_menus_close_goes_through_the_confirmation(cx: &mut TestAppContext) {
     assert_eq!(tabs(&formatter, &mut cx).len(), 2);
 }
 
+/// The strip is dodo's own, so what the dock's did with a dragged tab is
+/// asserted here: onto another tab takes its slot, past the last goes last.
+#[gpui_kit::test]
+fn a_tab_is_dragged_to_another_slot_and_past_the_last(cx: &mut TestAppContext) {
+    let (formatter, mut cx) = mount_rooted(cx);
+    let first = tabs(&formatter, &mut cx)[0].clone();
+    let second = add_tab(&formatter, &first, &mut cx);
+    let third = add_tab(&formatter, &second, &mut cx);
+    let order = |tabs: [&Entity<JsonTab>; 3]| tabs.map(id).to_vec();
+    settle(&mut cx);
+
+    // The X marks where each tab is; its title is just before it.
+    let title = |name, cx: &mut VisualTestContext| {
+        let x = cx.debug_bounds(name).expect("the tab is drawn");
+        point(x.left() - px(12.), x.center().y)
+    };
+    let drag = |from: Point<Pixels>, to: Point<Pixels>, cx: &mut VisualTestContext| {
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        for at in [from + point(px(6.), px(0.)), to, to] {
+            cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+        }
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        settle(cx);
+    };
+
+    let (from, to) = (
+        title("json-tab-close-3", &mut cx),
+        title("json-tab-close-1", &mut cx),
+    );
+    drag(from, to, &mut cx);
+    assert_eq!(
+        groups(&formatter, &mut cx),
+        [(order([&third, &first, &second]), id(&third))]
+    );
+
+    let from = title("json-tab-close-3", &mut cx);
+    let menu = cx.debug_bounds("dock-tab-bar-menu-button").unwrap();
+    let past_the_last = point(menu.left() - px(40.), menu.center().y);
+    drag(from, past_the_last, &mut cx);
+    assert_eq!(
+        groups(&formatter, &mut cx),
+        [(order([&first, &second, &third]), id(&third))]
+    );
+}
+
 /// The dock's own close paths speak English and ask nothing, so they stay off.
 #[gpui_kit::test]
 fn the_docks_own_close_is_withdrawn(cx: &mut TestAppContext) {
@@ -899,10 +944,10 @@ fn the_badge_and_tree_follow_typing_after_a_pause(cx: &mut TestAppContext) {
         let rows: Vec<_> = (0..4)
             .filter_map(|ix| tab.tree.read(cx).entry(ix).map(|e| e.item().id.clone()))
             .collect();
-        assert_eq!(rows, ["", "/a", "/a/0"], "every branch starts expanded");
+        assert_eq!(rows, ["", "/a", "/a/~[0"], "every branch starts expanded");
     });
     let status = cx.read(|cx| formatter.read(cx).status_detail(cx).unwrap());
-    assert_eq!(status.as_ref(), "JSON 1 · ✓ Valid JSON · 10 B");
+    assert_eq!(status.as_ref(), "JSON 1 · ✓ Valid JSON · 10 B · 1 key");
 }
 
 #[gpui_kit::test]

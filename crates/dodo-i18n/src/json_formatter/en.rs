@@ -25,6 +25,8 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::InvalidBadge { line, column } => {
             format!("✕ Invalid · line {line}, col {column}").into()
         }
+        Text::KeyCount(1) => "1 key".into(),
+        Text::KeyCount(count) => format!("{count} keys").into(),
         Text::TreePlaceholder => "The tree appears once the JSON is valid.".into(),
         Text::InvalidJson {
             line,

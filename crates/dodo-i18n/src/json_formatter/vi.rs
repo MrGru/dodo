@@ -15,7 +15,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::CloseTabMessage => "Nội dung trong tab này sẽ bị xoá.".into(),
         Text::Cancel => "Huỷ".into(),
         Text::TooLargeToKeep => "Tài liệu này quá lớn nên không được lưu khi đóng Dodo.".into(),
-        Text::IndentSpaces(count) => format!("{count} khoảng trắng").into(),
+        Text::IndentSpaces(count) => format!("{count} dấu cách").into(),
         Text::Minify => "Thu gọn".into(),
         Text::SortKeys => "Sắp xếp khoá".into(),
         Text::Copy => "Sao chép".into(),
@@ -25,6 +25,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::InvalidBadge { line, column } => {
             format!("✕ Không hợp lệ · dòng {line}, cột {column}").into()
         }
+        Text::KeyCount(count) => format!("{count} khoá").into(),
         Text::TreePlaceholder => "Cây cấu trúc sẽ hiện khi JSON hợp lệ.".into(),
         Text::InvalidJson {
             line,
