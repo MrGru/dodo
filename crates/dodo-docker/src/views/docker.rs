@@ -27,10 +27,10 @@
 //! same lifetime rule `Layout` follows for the top-level tools. Each page is
 //! loaded lazily the first time it is shown.
 
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, IntoElement, ParentElement as _,
+    Render, SharedString, Styled as _, Window, div,
 };
 
 use crate::app_icon::AppIcon;
@@ -42,7 +42,6 @@ use crate::views::images::ImagesView;
 use crate::views::networks::NetworksView;
 use crate::views::runtime::RuntimesView;
 use crate::views::volumes::VolumesView;
-use crate::views::widgets::segmented;
 
 /// Which Docker page is showing. The five are the switcher's segments, in the order
 /// [`DockerPage::ALL`] lists them.
@@ -236,18 +235,17 @@ impl DockerView {
             .iter()
             .position(|page| *page == self.page)
             .unwrap_or(0);
-        segmented(
+        dodo_ui::segmented(
             "docker-pages",
             DockerPage::ALL
                 .iter()
                 .zip(counts)
                 .map(|(page, count)| (t(page.title(), cx), count)),
             selected,
-            cx.listener(|this, index: &usize, _, cx| {
-                if let Some(page) = DockerPage::ALL.get(*index) {
-                    this.set_page(*page, cx);
-                }
-            }),
+            {
+                let view = cx.entity();
+                move |ix, _, cx| view.update(cx, |this, cx| this.set_page(DockerPage::ALL[ix], cx))
+            },
             cx,
         )
         .into_any_element()
@@ -313,23 +311,8 @@ fn engine_label(info: &EngineInfo, cx: &App) -> String {
 
 /// The connected-engine tag at the right of the toolbar: a dot and the engine
 /// label, in the accent tone the template gives it.
-fn engine_tag(info: &EngineInfo, cx: &App) -> AnyElement {
-    let accent = cx.theme().primary;
-    h_flex()
-        .flex_shrink_0()
-        .items_center()
-        .gap_1()
-        .px(px(7.))
-        .py(px(2.))
-        .rounded(px(5.))
-        .bg(accent.opacity(0.14))
-        .text_color(accent)
-        .text_size(px(10.5))
-        .font_semibold()
-        .font_family(cx.theme().mono_font_family.clone())
-        .child(div().size(px(6.)).rounded_full().bg(accent))
-        .child(SharedString::from(engine_label(info, cx)))
-        .into_any_element()
+fn engine_tag(info: &EngineInfo, cx: &App) -> Div {
+    dodo_ui::dot_tag(engine_label(info, cx), Some(cx.theme().primary), cx)
 }
 
 /// Whether a given `page` should be polling, given whether the Docker section is
@@ -352,9 +335,6 @@ impl Render for DockerView {
 
         v_flex()
             .size_full()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
             .overflow_hidden()
             .bg(cx.theme().background)
             .child(self.render_toolbar(cx))

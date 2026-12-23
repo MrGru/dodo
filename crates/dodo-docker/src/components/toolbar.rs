@@ -28,7 +28,7 @@ pub fn toolbar(cx: &gpui_kit::App) -> Div {
         .gap_2p5()
         .px(px(14.))
         .py_2p5()
-        .bg(cx.theme().sidebar)
+        .bg(dodo_ui::surface(cx))
         .border_b_1()
         .border_color(cx.theme().border)
 }

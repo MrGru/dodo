@@ -12,6 +12,7 @@
 
 use std::sync::Arc;
 
+use dodo_ui::{search_field, table_header};
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogButtonProps;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -25,7 +26,6 @@ use gpui_kit::{
 };
 
 use crate::app_icon::AppIcon;
-use crate::components::search_bar::search_bar;
 use crate::components::skeleton::loading_skeleton;
 use crate::components::states::{empty_state, error_state};
 use crate::i18n::{Language, LanguageExt, docker, shared, t};
@@ -39,8 +39,8 @@ use crate::state::focus::{FocusMove, next_focus};
 use crate::state::resource::ResourceState;
 use crate::views::detail::{self, DetailRequest};
 use crate::views::widgets::{
-    action_button, coming_soon_button, count_cell, header_cell, muted_cell, name_cell, now_unix,
-    resource_context_menu, table_header,
+    action_button, coming_soon_button, count_cell, data_cell, header_cell, muted_cell, name_cell,
+    now_unix, resource_context_menu, table_row,
 };
 use crate::{
     DockerContextDelete, DockerContextInspect, DockerMoveDown, DockerMoveUp, DockerOpenDetail,
@@ -391,12 +391,13 @@ impl ImagesView {
             .flex_wrap()
             .items_center()
             .gap_2()
-            .child(search_bar(&self.search, SEARCH_W))
+            .child(search_field(&self.search, cx).w(SEARCH_W))
             .child(
                 Button::new("docker-images-refresh")
                     .small()
                     .ghost()
                     .icon(AppIcon::Refresh)
+                    .text_color(dodo_ui::faint(cx))
                     .tooltip(t(docker::Text::Refresh, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
             )
@@ -551,23 +552,8 @@ impl ImagesView {
         let focused = self.focused.as_deref() == Some(row.id.as_str());
         let focus_handle = self.focus_handle.clone();
 
-        h_flex()
-            .id(SharedString::from(format!("irow-{}", row.id)))
-            .w_full()
+        table_row(SharedString::from(format!("irow-{}", row.id)), focused, cx)
             .min_w(TABLE_MIN_W)
-            .flex_shrink_0()
-            .items_center()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(cx.theme().border.opacity(0.5))
-            .text_xs()
-            .when(focused, |this| {
-                this.bg(cx.theme().accent.opacity(0.2))
-                    .border_l_2()
-                    .border_color(cx.theme().primary)
-            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener({
@@ -594,14 +580,9 @@ impl ImagesView {
                     this.text_color(cx.theme().muted_foreground)
                 }),
             )
-            .child(muted_cell(tag, cx).w(TAG_W).flex_shrink_0().truncate())
-            .child(
-                muted_cell(short_id, cx)
-                    .w(ID_W)
-                    .flex_shrink_0()
-                    .font_family(cx.theme().mono_font_family.clone()),
-            )
-            .child(muted_cell(size, cx).w(SIZE_W).flex_shrink_0())
+            .child(data_cell(tag, cx).w(TAG_W).flex_shrink_0())
+            .child(data_cell(short_id, cx).w(ID_W).flex_shrink_0())
+            .child(data_cell(size, cx).w(SIZE_W).flex_shrink_0())
             .child(
                 muted_cell(t(created.label(), cx), cx)
                     .w(CREATED_W)
@@ -631,11 +612,11 @@ impl ImagesView {
             AppIcon::Trash,
             t(shared::Text::Delete, cx),
             true,
-            ButtonVariant::Danger,
             cx.listener({
                 let id = row.id.clone();
                 move |this, _, window, cx| this.confirm_delete(id.clone(), name.clone(), window, cx)
             }),
+            cx,
         ))
     }
 }

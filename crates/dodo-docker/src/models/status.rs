@@ -62,20 +62,21 @@ impl ContainerStatus {
     }
 
     /// The badge colour, as a semantic theme field so every theme re-skins it:
-    /// green for Running, gray for Exited/Created, yellow for Restarting/Paused
-    /// (and the transient Removing/Stopping), red for Dead.
-    pub fn color(self, cx: &App) -> Hsla {
-        match self {
+    /// green for Running, yellow for Restarting/Paused (and the transient
+    /// Removing/Stopping), red for Dead. `None` — the quiet tag — for a
+    /// container that is simply not running.
+    pub fn color(self, cx: &App) -> Option<Hsla> {
+        Some(match self {
             ContainerStatus::Running => cx.theme().success,
             ContainerStatus::Exited | ContainerStatus::Created | ContainerStatus::Unknown => {
-                cx.theme().muted_foreground
+                return None;
             }
             ContainerStatus::Restarting
             | ContainerStatus::Paused
             | ContainerStatus::Removing
             | ContainerStatus::Stopping => cx.theme().warning,
             ContainerStatus::Dead => cx.theme().danger,
-        }
+        })
     }
 
     /// Whether the container is doing work, which is what the CPU column and the

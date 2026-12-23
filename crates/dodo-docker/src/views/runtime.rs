@@ -13,10 +13,8 @@
 
 use std::sync::Arc;
 
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -26,7 +24,6 @@ use gpui_kit::{
 use crate::POLL_INTERVAL;
 use crate::app_icon::AppIcon;
 use crate::components::skeleton::loading_skeleton;
-use crate::components::status_badge::status_badge;
 use crate::i18n::{docker, t};
 use crate::models::runtime::{RuntimeInfo, RuntimeKind, RuntimeStatus};
 use crate::services::runtime::{RuntimeError, RuntimeService, default_runtime_service};
@@ -189,6 +186,7 @@ impl RuntimesView {
             .small()
             .ghost()
             .icon(AppIcon::Refresh)
+            .text_color(dodo_ui::faint(cx))
             .tooltip(t(docker::Text::Refresh, cx))
             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
             .into_any_element()
@@ -251,10 +249,10 @@ impl RuntimesView {
             .flex_shrink_0()
             .items_center()
             .gap_3()
-            .px_3()
-            .py_2()
+            .px(px(14.))
+            .py(px(9.))
             .border_b_1()
-            .border_color(cx.theme().border.opacity(0.5))
+            .border_color(cx.theme().border)
             .child(
                 Icon::new(runtime_icon(row.kind))
                     .size_4()
@@ -265,18 +263,24 @@ impl RuntimesView {
                     .flex_1()
                     .min_w_0()
                     .gap_0()
-                    .child(div().text_sm().font_medium().child(t(row.kind.title(), cx)))
+                    .child(
+                        div()
+                            .text_size(dodo_ui::scaled(12.))
+                            .font_semibold()
+                            .child(t(row.kind.title(), cx)),
+                    )
                     .when_some(detail, |this, detail| {
                         this.child(
                             div()
-                                .text_xs()
+                                .text_size(dodo_ui::scaled(11.))
+                                .font_family(cx.theme().mono_font_family.clone())
                                 .text_color(cx.theme().muted_foreground)
                                 .truncate()
                                 .child(SharedString::from(detail)),
                         )
                     }),
             )
-            .child(status_badge(
+            .child(dodo_ui::dot_tag(
                 t(row.status.label(), cx),
                 row.status.color(cx),
                 cx,
@@ -294,14 +298,15 @@ impl RuntimesView {
             } else {
                 t(docker::Text::Stop, cx)
             };
-            return Button::new(SharedString::from(format!("runtime-stop-{kind:?}")))
-                .small()
-                .with_variant(ButtonVariant::Danger)
-                .icon(AppIcon::Stop)
-                .label(label)
-                .disabled(pending || !row.can_stop)
-                .on_click(cx.listener(move |this, _, _, cx| this.on_stop(kind, cx)))
-                .into_any_element();
+            return dodo_ui::ghost(
+                SharedString::from(format!("runtime-stop-{kind:?}")),
+                label,
+                pending || !row.can_stop,
+                cx,
+            )
+            .icon(AppIcon::Stop)
+            .on_click(cx.listener(move |this, _, _, cx| this.on_stop(kind, cx)))
+            .into_any_element();
         }
 
         let label = if pending {
@@ -309,11 +314,13 @@ impl RuntimesView {
         } else {
             t(docker::Text::Start, cx)
         };
-        let mut button = Button::new(SharedString::from(format!("runtime-start-{kind:?}")))
-            .small()
-            .icon(AppIcon::Play)
-            .label(label)
-            .disabled(pending || !row.can_start);
+        let mut button = dodo_ui::ghost(
+            SharedString::from(format!("runtime-start-{kind:?}")),
+            label,
+            pending || !row.can_start,
+            cx,
+        )
+        .icon(AppIcon::Play);
         if !row.can_start && !pending {
             let tooltip = match row.status {
                 RuntimeStatus::Unsupported => t(docker::Text::RuntimeStatusUnsupported, cx),

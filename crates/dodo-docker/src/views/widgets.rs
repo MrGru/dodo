@@ -3,7 +3,7 @@
 //! Networks); [`coming_soon_button`] is used by Containers as well.
 //!
 //! These are the container view's private helpers generalised: a header cell, a
-//! per-row action button, the "now" clock for relative times, the count cell the
+//! table row, a per-row action button, the "now" clock for relative times, the count cell the
 //! "containers using" column renders, the shared right-click menu, and the
 //! disabled button a not-yet-built feature shows. Anything that depends on a
 //! specific view's `Self` (its refresh listener, its delete confirmation) stays
@@ -11,16 +11,18 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use dodo_ui::scaled;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenu;
-use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClickEvent, Context, Div, FocusHandle, InteractiveElement as _, ParentElement as _,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    relative,
 };
 
 use crate::app_icon::AppIcon;
@@ -40,56 +42,35 @@ pub fn header_cell(label: SharedString) -> Div {
         .child(SharedString::from(label.to_uppercase()))
 }
 
-/// The table header row's frame, shared by every page so the four tables read
-/// as one design: the sidebar surface, a bottom rule, small semibold muted
-/// captions. The caller adds the cells (and the minimum width, where its table
-/// scrolls sideways below one).
-pub fn table_header(cx: &App) -> Div {
+/// A table row's frame, shared by every page so the four tables read as one
+/// design: hairline-ruled, tinted under the pointer and, more strongly, when it
+/// is the row the keyboard (and the Containers drawer) is on. The caller adds
+/// the cells and the minimum width below which its table scrolls sideways.
+pub fn table_row(id: SharedString, current: bool, cx: &App) -> Stateful<Div> {
+    let theme = cx.theme();
     h_flex()
+        .id(id)
         .w_full()
         .flex_shrink_0()
-        .items_center()
         .gap_2()
         .px_3()
-        .py_2()
+        .py(px(9.))
         .border_b_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().sidebar)
-        .text_size(px(10.5))
-        .font_semibold()
-        .text_color(cx.theme().muted_foreground)
+        .border_color(theme.border)
+        .text_size(scaled(12.))
+        .line_height(relative(1.5))
+        .hover(|this| this.bg(theme.table_hover))
+        .when(current, |this| this.bg(theme.table_active))
 }
 
-/// A segmented control — the redesign's pill-in-a-track switch — over `items`,
-/// each a label with an optional count drawn after it, monospaced and dimmed.
-/// `on_click` receives the clicked index. The Docker page switcher and the
-/// Containers run-state filter are both this.
-pub fn segmented(
-    id: &'static str,
-    items: impl IntoIterator<Item = (SharedString, Option<usize>)>,
-    selected: usize,
-    on_click: impl Fn(&usize, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> TabBar {
-    let mono = cx.theme().mono_font_family.clone();
-    TabBar::new(id)
-        .segmented()
-        .small()
-        .selected_index(selected)
-        .children(items.into_iter().map(|(label, count)| {
-            let tab = Tab::new().label(label);
-            match count {
-                Some(count) => tab.suffix(
-                    div()
-                        .font_family(mono.clone())
-                        .text_size(px(11.))
-                        .opacity(0.65)
-                        .child(SharedString::from(count.to_string())),
-                ),
-                None => tab,
-            }
-        }))
-        .on_click(on_click)
+/// A cell of data — an image, a port, a path, an id: monospaced and secondary.
+pub fn data_cell(text: SharedString, cx: &App) -> Div {
+    div()
+        .truncate()
+        .font_family(cx.theme().mono_font_family.clone())
+        .text_size(scaled(11.))
+        .text_color(cx.theme().muted_foreground)
+        .child(text)
 }
 
 /// A row's identifying cell — Name on Containers, Networks and Volumes,
@@ -117,7 +98,7 @@ pub fn name_cell(
     let link = cx.theme().link;
     div()
         .id(id)
-        .font_medium()
+        .font_semibold()
         .truncate()
         .cursor_pointer()
         .hover(|this| {
@@ -130,27 +111,28 @@ pub fn name_cell(
         .child(text)
 }
 
-/// A muted cell rendering a "containers using" count as plain text. The number
-/// is not language, so it is not translated.
+/// A cell rendering a "containers using" count. The number is not language, so
+/// it is not translated.
 pub fn count_cell(count: usize, cx: &App) -> Div {
-    div()
-        .text_color(cx.theme().muted_foreground)
-        .child(SharedString::from(count.to_string()))
+    data_cell(SharedString::from(count.to_string()), cx)
 }
 
-/// One small, tooltip-bearing action button, disabled when the action is not
-/// available (a placeholder Inspect, or Delete on a predefined network).
+/// One small, tooltip-bearing icon action, quiet until hovered so a column of
+/// them does not outweigh the data; disabled when the action is not available
+/// (Restart on a stopped container, Delete on a predefined network). Every
+/// destructive one asks before it acts, which is why none needs to shout.
 pub fn action_button(
     id: SharedString,
     icon: AppIcon,
     tooltip: SharedString,
     enabled: bool,
-    variant: ButtonVariant,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
 ) -> Button {
     Button::new(id)
-        .xsmall()
-        .with_variant(variant)
+        .small()
+        .ghost()
+        .when(enabled, |this| this.text_color(dodo_ui::faint(cx)))
         .icon(icon)
         .tooltip(tooltip)
         .disabled(!enabled)
@@ -166,12 +148,9 @@ pub fn coming_soon_button(
     label: SharedString,
     cx: &App,
 ) -> Button {
-    Button::new(id)
-        .small()
+    dodo_ui::ghost(id, label, true, cx)
         .icon(icon)
-        .label(label)
         .tooltip(t(docker::Text::ComingSoonLabel, cx))
-        .disabled(true)
 }
 
 /// One value cell in the muted foreground tone, the treatment every secondary

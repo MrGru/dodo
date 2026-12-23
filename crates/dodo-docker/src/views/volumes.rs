@@ -11,6 +11,7 @@
 
 use std::sync::Arc;
 
+use dodo_ui::{search_field, table_header};
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogButtonProps;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -24,7 +25,6 @@ use gpui_kit::{
 };
 
 use crate::app_icon::AppIcon;
-use crate::components::search_bar::search_bar;
 use crate::components::skeleton::loading_skeleton;
 use crate::components::states::{empty_state, error_state};
 use crate::i18n::{Language, LanguageExt, docker, shared, t};
@@ -37,8 +37,8 @@ use crate::state::focus::{FocusMove, next_focus};
 use crate::state::resource::ResourceState;
 use crate::views::detail::{self, DetailRequest};
 use crate::views::widgets::{
-    action_button, count_cell, header_cell, muted_cell, name_cell, resource_context_menu,
-    table_header,
+    action_button, count_cell, data_cell, header_cell, muted_cell, name_cell,
+    resource_context_menu, table_row,
 };
 use crate::{
     DockerContextDelete, DockerContextInspect, DockerMoveDown, DockerMoveUp, DockerOpenDetail,
@@ -349,12 +349,13 @@ impl VolumesView {
             .flex_wrap()
             .items_center()
             .gap_2()
-            .child(search_bar(&self.search, SEARCH_W))
+            .child(search_field(&self.search, cx).w(SEARCH_W))
             .child(
                 Button::new("docker-volumes-refresh")
                     .small()
                     .ghost()
                     .icon(AppIcon::Refresh)
+                    .text_color(dodo_ui::faint(cx))
                     .tooltip(t(docker::Text::Refresh, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
             )
@@ -481,69 +482,56 @@ impl VolumesView {
         let focused = self.focused.as_deref() == Some(row.name.as_str());
         let focus_handle = self.focus_handle.clone();
 
-        h_flex()
-            .id(SharedString::from(format!("vrow-{}", row.name)))
-            .w_full()
-            .min_w(TABLE_MIN_W)
-            .flex_shrink_0()
-            .items_center()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(cx.theme().border.opacity(0.5))
-            .text_xs()
-            .when(focused, |this| {
-                this.bg(cx.theme().accent.opacity(0.2))
-                    .border_l_2()
-                    .border_color(cx.theme().primary)
-            })
-            .on_mouse_down(
-                MouseButton::Right,
+        table_row(
+            SharedString::from(format!("vrow-{}", row.name)),
+            focused,
+            cx,
+        )
+        .min_w(TABLE_MIN_W)
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener({
+                let name = row.name.clone();
+                move |this, _, _, _| this.context_target = Some(name.clone())
+            }),
+        )
+        // The Name cell is the detail dialog's click target.
+        .child(
+            name_cell(
+                SharedString::from(format!("vname-{}", row.name)),
+                SharedString::from(row.name.clone()),
+                t(docker::Text::OpenDetails, cx),
                 cx.listener({
                     let name = row.name.clone();
-                    move |this, _, _, _| this.context_target = Some(name.clone())
+                    move |this, _, window, cx| this.open_detail(name.clone(), window, cx)
                 }),
+                cx,
             )
-            // The Name cell is the detail dialog's click target.
-            .child(
-                name_cell(
-                    SharedString::from(format!("vname-{}", row.name)),
-                    SharedString::from(row.name.clone()),
-                    t(docker::Text::OpenDetails, cx),
-                    cx.listener({
-                        let name = row.name.clone();
-                        move |this, _, window, cx| this.open_detail(name.clone(), window, cx)
-                    }),
-                    cx,
-                )
+            .flex_1()
+            .min_w_0(),
+        )
+        .child(
+            muted_cell(SharedString::from(row.driver.clone()), cx)
+                .w(DRIVER_W)
+                .flex_shrink_0(),
+        )
+        .child(
+            data_cell(SharedString::from(row.mountpoint.clone()), cx)
                 .flex_1()
                 .min_w_0(),
-            )
-            .child(
-                muted_cell(SharedString::from(row.driver.clone()), cx)
-                    .w(DRIVER_W)
-                    .flex_shrink_0(),
-            )
-            .child(
-                muted_cell(SharedString::from(row.mountpoint.clone()), cx)
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_family(cx.theme().mono_font_family.clone()),
-            )
-            .child(muted_cell(size, cx).w(SIZE_W).flex_shrink_0())
-            .child(count_cell(using, cx).w(USING_W).flex_shrink_0())
-            .child(
-                div()
-                    .w(ACTIONS_W)
-                    .flex_shrink_0()
-                    .child(self.render_actions(&row, cx)),
-            )
-            // Right-click: Delete plus the disabled Inspect placeholder.
-            .context_menu(move |menu, _window, cx| {
-                resource_context_menu(menu, focus_handle.clone(), true, cx)
-            })
+        )
+        .child(data_cell(size, cx).w(SIZE_W).flex_shrink_0())
+        .child(count_cell(using, cx).w(USING_W).flex_shrink_0())
+        .child(
+            div()
+                .w(ACTIONS_W)
+                .flex_shrink_0()
+                .child(self.render_actions(&row, cx)),
+        )
+        // Right-click: Delete plus the disabled Inspect placeholder.
+        .context_menu(move |menu, _window, cx| {
+            resource_context_menu(menu, focus_handle.clone(), true, cx)
+        })
     }
 
     fn render_actions(&self, row: &Volume, cx: &mut Context<Self>) -> impl IntoElement {
@@ -554,11 +542,11 @@ impl VolumesView {
             AppIcon::Trash,
             t(shared::Text::Delete, cx),
             true,
-            ButtonVariant::Danger,
             cx.listener({
                 let name = row.name.clone();
                 move |this, _, window, cx| this.confirm_delete(name.clone(), window, cx)
             }),
+            cx,
         ))
     }
 }

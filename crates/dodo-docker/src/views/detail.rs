@@ -81,9 +81,9 @@
 
 use std::sync::Arc;
 
+use dodo_ui::{Tab, faint, scaled, underline_tabs};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Editor, EditorState};
-use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
 };
@@ -471,18 +471,25 @@ impl DetailView {
         }
         let active = self.tabs.active();
         let selected = tabs.iter().position(|tab| *tab == active).unwrap_or(0);
+        let view = cx.entity();
 
         Some(
-            TabBar::new("docker-detail-tabs")
-                .underline()
-                .small()
-                .selected_index(selected)
-                .children(tabs.iter().map(|tab| Tab::new().label(t(tab.label(), cx))))
-                .on_click(cx.listener(move |this, ix: &usize, window, cx| {
-                    if let Some(tab) = DetailTab::all_for(this.kind).get(*ix).copied() {
-                        this.set_tab(tab, window, cx);
-                    }
-                }))
+            h_flex()
+                .w_full()
+                .h(px(34.))
+                .flex_shrink_0()
+                .px_3()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(underline_tabs(
+                    "docker-detail-tabs",
+                    tabs.iter().map(|tab| Tab::new(t(tab.label(), cx))),
+                    selected,
+                    move |ix, window, cx| {
+                        view.update(cx, |this, cx| this.set_tab(tabs[ix], window, cx));
+                    },
+                    cx,
+                ))
                 .into_any_element(),
         )
     }
@@ -528,13 +535,13 @@ impl DetailView {
                     .px_3()
                     .py_1p5()
                     .border_b_1()
-                    .border_color(cx.theme().border.opacity(0.5))
-                    .text_xs()
+                    .border_color(cx.theme().border)
+                    .text_size(scaled(11.))
                     .child(
                         div()
                             .w(LABEL_W)
                             .flex_shrink_0()
-                            .text_color(cx.theme().muted_foreground)
+                            .text_color(faint(cx))
                             .child(t(field.label.clone(), cx)),
                     )
                     .child(
@@ -572,7 +579,7 @@ impl DetailView {
                 div().w_full().flex_1().min_h_0().child(
                     Editor::new(&self.json)
                         .font_family(cx.theme().mono_font_family.clone())
-                        .text_size(cx.theme().mono_font_size)
+                        .text_size(scaled(11.))
                         .size_full(),
                 ),
             )
@@ -593,35 +600,36 @@ impl DetailView {
             .into_any_element();
         }
 
-        // Line numbers are the tail's own, 1-based, in a muted gutter wide
+        // Line numbers are the tail's own, 1-based, in a faint gutter wide
         // enough for the largest one so the text column never shifts.
-        let gutter = px(7. * (lines.len().to_string().len() as f32) + 4.);
+        let gutter = scaled((7. * (lines.len().to_string().len() as f32) + 1.).max(22.));
         let rendered: Vec<AnyElement> = lines
             .iter()
             .enumerate()
             .map(|(index, line)| {
                 let color = match line.stream {
-                    LogStream::Stdout => cx.theme().foreground,
+                    LogStream::Stdout => cx.theme().muted_foreground,
                     LogStream::Stderr => cx.theme().danger,
                 };
+                // A long line wraps under itself: the drawer is narrow, and a
+                // line read by scrolling sideways is a line not read.
                 h_flex()
                     .w_full()
-                    .gap_3()
-                    .px_3()
-                    .py(px(1.))
-                    // A log line is not prose: it keeps its own spacing, and a
-                    // long one scrolls rather than reflowing.
-                    .whitespace_nowrap()
+                    .items_start()
+                    .gap(px(14.))
+                    .px(px(14.))
                     .child(
                         div()
                             .w(gutter)
                             .flex_shrink_0()
                             .text_right()
-                            .text_color(cx.theme().muted_foreground.opacity(0.6))
+                            .text_color(faint(cx).opacity(0.55))
                             .child(SharedString::from((index + 1).to_string())),
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_color(color)
                             .child(SharedString::from(line.text.clone())),
                     )
@@ -637,9 +645,10 @@ impl DetailView {
                     .w_full()
                     .flex_1()
                     .min_h_0()
-                    .overflow_scroll()
-                    .py_2()
-                    .text_xs()
+                    .overflow_y_scroll()
+                    .py_3()
+                    .text_size(scaled(11.))
+                    .line_height(relative(1.6))
                     .font_family(cx.theme().mono_font_family.clone())
                     .child(v_flex().w_full().children(rendered)),
             )
@@ -652,8 +661,8 @@ impl DetailView {
                     .py_1()
                     .border_t_1()
                     .border_color(cx.theme().border)
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_size(scaled(10.5))
+                    .text_color(faint(cx))
                     .child(t(docker::Text::LogsTail(LOG_TAIL_LIMIT), cx)),
             )
             .into_any_element()
@@ -693,13 +702,13 @@ fn render_env(env: &[(String, String)], cx: &App) -> AnyElement {
             .px_3()
             .py_1p5()
             .border_b_1()
-            .border_color(cx.theme().border.opacity(0.5))
+            .border_color(cx.theme().border)
             .child(
                 div()
                     .w(LABEL_W)
                     .flex_shrink_0()
                     .truncate()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_color(faint(cx))
                     .child(SharedString::from(name.clone())),
             )
             .child(
@@ -713,7 +722,7 @@ fn render_env(env: &[(String, String)], cx: &App) -> AnyElement {
         .id("docker-detail-env")
         .size_full()
         .overflow_y_scroll()
-        .text_xs()
+        .text_size(scaled(11.))
         .font_family(cx.theme().mono_font_family.clone())
         .child(v_flex().w_full().children(rows))
         .into_any_element()
@@ -726,12 +735,11 @@ fn section_title(label: SharedString, cx: &App) -> impl IntoElement {
         .flex_shrink_0()
         .px_3()
         .py_1p5()
-        .bg(cx.theme().muted.opacity(0.3))
         .border_b_1()
         .border_color(cx.theme().border)
-        .text_xs()
-        .font_medium()
-        .text_color(cx.theme().muted_foreground)
+        .text_size(scaled(10.5))
+        .font_semibold()
+        .text_color(faint(cx))
         .child(label)
 }
 

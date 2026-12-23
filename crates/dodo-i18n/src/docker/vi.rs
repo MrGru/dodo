@@ -16,6 +16,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::Filter => "Bộ lọc".into(),
         Text::Create => "Tạo mới".into(),
         Text::ColumnName => "Tên".into(),
+        Text::ColumnContainer => "Container".into(),
         Text::ColumnImage => "Image".into(),
         Text::ColumnStatus => "Trạng thái".into(),
         Text::ColumnCpu => "CPU %".into(),
@@ -194,9 +195,6 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::TabLogs => "Nhật ký".into(),
         Text::TabEnv => "Môi trường".into(),
         Text::NoEnv => "Không có biến môi trường.".into(),
-        Text::SelectContainer => {
-            "Chọn một container để xem nhật ký, chi tiết và biến môi trường.".into()
-        }
         Text::ClosePanel => "Đóng bảng".into(),
         Text::RunCounts { running, stopped } => {
             format!("{running} đang chạy, {stopped} đã dừng").into()

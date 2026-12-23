@@ -18,6 +18,7 @@ samples! {
     plain Filter;
     plain Create;
     plain ColumnName;
+    term ColumnContainer;
     term ColumnImage;
     plain ColumnStatus;
     term ColumnCpu;
@@ -150,7 +151,6 @@ samples! {
     plain TabLogs;
     plain TabEnv;
     plain NoEnv;
-    plain SelectContainer;
     plain ClosePanel;
     with RunCounts { running: NUMBER, stopped: 7 } [NUMBER_TEXT, "7"];
 }

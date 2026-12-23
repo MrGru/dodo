@@ -36,9 +36,9 @@
 //!   and runs on GPUI's background executor.
 //! - [`state`] — the Containers store, the generic list store, the selection
 //!   model and the detail surfaces' load status, all plain data.
-//! - [`components`] — the reusable `StatusBadge`, `SearchBar`, `Toolbar`,
-//!   `LoadingSkeleton`, `EmptyState` and `ErrorState`, generic so every page
-//!   reuses them.
+//! - [`components`] — the reusable `Toolbar`, `LoadingSkeleton`, `EmptyState`
+//!   and `ErrorState`, generic so every page reuses them. Tags, tabs and the
+//!   search field are `dodo-ui`'s.
 //! - [`views`] — [`DockerView`](views::DockerView), which owns the toolbar row
 //!   with its page switcher and the pages it switches between, the pages
 //!   themselves, and the read-only detail surface they share — the Containers

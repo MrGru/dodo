@@ -99,17 +99,17 @@ impl RuntimeStatus {
 
     /// The badge colour, the same semantic-theme-field treatment
     /// [`ContainerStatus::color`](crate::models::status::ContainerStatus::color)
-    /// uses: green for Running, gray for a plain Stopped/NotInstalled/
+    /// uses: green for Running, the quiet tag for a plain Stopped/NotInstalled/
     /// Unsupported, and the muted/warning split reserved for Unknown so a
     /// genuinely unreadable result still stands out from an ordinary "off".
-    pub fn color(&self, cx: &gpui_kit::App) -> gpui_kit::Hsla {
+    pub fn color(&self, cx: &gpui_kit::App) -> Option<gpui_kit::Hsla> {
         use gpui_kit::component::ActiveTheme as _;
         match self {
-            RuntimeStatus::Running => cx.theme().success,
+            RuntimeStatus::Running => Some(cx.theme().success),
             RuntimeStatus::Stopped | RuntimeStatus::NotInstalled | RuntimeStatus::Unsupported => {
-                cx.theme().muted_foreground
+                None
             }
-            RuntimeStatus::Unknown => cx.theme().warning,
+            RuntimeStatus::Unknown => Some(cx.theme().warning),
         }
     }
 }

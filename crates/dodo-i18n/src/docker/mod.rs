@@ -29,6 +29,8 @@ pub enum Text {
 
     // Docker module — Containers table columns.
     ColumnName,
+    /// The Containers table's own name column.
+    ColumnContainer,
     ColumnImage,
     ColumnStatus,
     ColumnCpu,
@@ -216,8 +218,6 @@ pub enum Text {
     /// The drawer's environment-variable tab.
     TabEnv,
     NoEnv,
-    /// The drawer with no container picked yet.
-    SelectContainer,
     ClosePanel,
     /// The status bar's container summary.
     RunCounts {

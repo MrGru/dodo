@@ -16,6 +16,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::Filter => "Filter".into(),
         Text::Create => "Create".into(),
         Text::ColumnName => "Name".into(),
+        Text::ColumnContainer => "Container".into(),
         Text::ColumnImage => "Image".into(),
         Text::ColumnStatus => "Status".into(),
         Text::ColumnCpu => "CPU %".into(),
@@ -23,7 +24,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::ColumnLastStarted => "Last Started".into(),
         Text::ColumnActions => "Actions".into(),
         Text::StatusRunning => "Running".into(),
-        Text::StatusExited => "Exited".into(),
+        Text::StatusExited => "Stopped".into(),
         Text::StatusCreated => "Created".into(),
         Text::StatusRestarting => "Restarting".into(),
         Text::StatusPaused => "Paused".into(),
@@ -174,9 +175,6 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::TabLogs => "Logs".into(),
         Text::TabEnv => "Env".into(),
         Text::NoEnv => "No environment variables.".into(),
-        Text::SelectContainer => {
-            "Select a container to see its logs, inspect and environment.".into()
-        }
         Text::ClosePanel => "Close panel".into(),
         Text::RunCounts { running, stopped } => {
             format!("{running} running, {stopped} stopped").into()

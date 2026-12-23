@@ -18,8 +18,9 @@ pub struct PortMapping {
     pub protocol: String,
 }
 
-/// Renders the published mappings as `host→container/proto`, de-duplicated and
-/// joined with commas. Returns an empty string when nothing is published, which
+/// Renders the published mappings as `host:container` — the order and separator
+/// `docker run -p` takes, with `/proto` only where it is not the TCP that
+/// notation assumes — de-duplicated and joined with commas. Returns an empty string when nothing is published, which
 /// the view shows as a dash.
 pub fn format_ports(ports: &[PortMapping]) -> String {
     let mut seen: Vec<String> = Vec::new();
@@ -28,7 +29,10 @@ pub fn format_ports(ports: &[PortMapping]) -> String {
         let Some(host) = port.host else {
             continue;
         };
-        let rendered = format!("{host}→{}/{}", port.container, port.protocol);
+        let mut rendered = format!("{host}:{}", port.container);
+        if port.protocol != "tcp" {
+            rendered = format!("{rendered}/{}", port.protocol);
+        }
         if !seen.contains(&rendered) {
             seen.push(rendered);
         }
@@ -51,7 +55,8 @@ mod tests {
     #[test]
     fn a_published_port_reads_host_to_container() {
         let ports = vec![mapping(Some(8080), 80, "tcp")];
-        assert_eq!(format_ports(&ports), "8080→80/tcp");
+        assert_eq!(format_ports(&ports), "8080:80");
+        assert_eq!(format_ports(&[mapping(Some(53), 53, "udp")]), "53:53/udp");
     }
 
     #[test]
@@ -60,7 +65,7 @@ mod tests {
             mapping(Some(1025), 1025, "tcp"),
             mapping(Some(1080), 1080, "tcp"),
         ];
-        assert_eq!(format_ports(&ports), "1025→1025/tcp, 1080→1080/tcp");
+        assert_eq!(format_ports(&ports), "1025:1025, 1080:1080");
     }
 
     #[test]
@@ -69,13 +74,13 @@ mod tests {
             mapping(Some(5432), 5432, "tcp"),
             mapping(Some(5432), 5432, "tcp"),
         ];
-        assert_eq!(format_ports(&ports), "5432→5432/tcp");
+        assert_eq!(format_ports(&ports), "5432:5432");
     }
 
     #[test]
     fn unpublished_ports_are_omitted() {
         let ports = vec![mapping(None, 6379, "tcp"), mapping(Some(80), 80, "tcp")];
-        assert_eq!(format_ports(&ports), "80→80/tcp");
+        assert_eq!(format_ports(&ports), "80:80");
     }
 
     #[test]
