@@ -26,6 +26,7 @@ dodo-i18n = { path = "../dodo-i18n", features = ["gpui"] }
 # resolves the host; see its module doc. No file in this crate writes to
 # `data_dir()`, which is why this crate's seam does not expose it.
 dodo-paths = { path = "../dodo-paths" }
+dodo-ui = { path = "../dodo-ui" }
 # Only the sixteen files under `views/` and `components/` may name these two.
 # The other 27 — `models`, `services` and `state` — are gpui-free on purpose:
 # the row formatting, the CPU-percent maths, the inspect reduction and the

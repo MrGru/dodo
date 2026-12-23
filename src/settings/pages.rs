@@ -2,10 +2,10 @@
 //! the bordered card, a row in it, and the segmented control.
 //!
 //! Sizes are the design's pixels at the default font size, given in rems
-//! ([`scaled`]) so the Base font size setting scales this page like the rest.
+//! ([`dodo_ui::scaled`]) so the Base font size setting scales this page like the rest.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Selectable as _, StyledExt as _, h_flex, v_flex};
+pub(super) use dodo_ui::{scaled, track};
+use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -57,11 +57,6 @@ impl Section {
             Section::Features => AppIcon::LayoutDashboard,
         }
     }
-}
-
-/// A design pixel as a rem at the default 16px font size.
-pub(super) fn scaled(pixels: f32) -> Rems {
-    rems(pixels / 16.)
 }
 
 /// A section's title and its one-line description.
@@ -179,18 +174,8 @@ pub(super) fn highlighted(element: Div, cx: &App) -> Div {
     ])
 }
 
-/// The quiet ground a control is set into: below the card in a dark theme, and
-/// above it in a light one.
-pub(super) fn track(cx: &App) -> Hsla {
-    let theme = cx.theme();
-    if theme.is_dark() {
-        theme.tab_bar_segmented
-    } else {
-        theme.background
-    }
-}
-
-/// A single-select row of choices: a quiet track, the chosen one raised.
+/// The shared segmented control over settings' own shape of choice: each value
+/// with its label, applied the moment it is picked.
 pub(super) fn segmented<T: Copy + PartialEq + 'static>(
     id: &'static str,
     options: impl IntoIterator<Item = (SharedString, T)>,
@@ -198,42 +183,16 @@ pub(super) fn segmented<T: Copy + PartialEq + 'static>(
     apply: fn(T, &mut App),
     cx: &App,
 ) -> Div {
-    let theme = cx.theme();
-    h_flex()
-        .flex_shrink_0()
-        .p_0p5()
-        .gap_0p5()
-        .rounded(theme.radius)
-        .bg(track(cx))
-        .border_1()
-        .border_color(theme.border)
-        .children(options.into_iter().enumerate().map(|(ix, (label, value))| {
-            let selected = value == current;
-            Button::new((id, ix))
-                .ghost()
-                .selected(selected)
-                .accessibility_label(label.clone())
-                .h_auto()
-                .px(px(10.))
-                .py(px(4.))
-                .rounded((theme.radius - px(2.)).max(px(0.)))
-                .text_color(if selected {
-                    theme.foreground
-                } else {
-                    theme.sidebar_foreground
-                })
-                .bg(if selected {
-                    theme.secondary
-                } else {
-                    transparent_black()
-                })
-                .when(selected && theme.shadow, |this| this.shadow_sm())
-                .on_click(move |_, _, cx| apply(value, cx))
-                .child(
-                    div()
-                        .text_size(scaled(11.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(label),
-                )
-        }))
+    let (labels, values): (Vec<_>, Vec<_>) = options.into_iter().unzip();
+    dodo_ui::segmented(
+        id,
+        labels.into_iter().map(|label| (label, None)),
+        // No match lights no segment, rather than the wrong one.
+        values
+            .iter()
+            .position(|value| *value == current)
+            .unwrap_or(usize::MAX),
+        move |ix, _, cx| apply(values[ix], cx),
+        cx,
+    )
 }

@@ -72,7 +72,8 @@ mod tests {
     /// here is a kit `IconName` a component dodo actually renders resolves at
     /// runtime: `check` (Checkbox / clipboard), `loader` (Spinner, and the
     /// loading `Button` that draws one), `undo-2` (the settings page reset
-    /// button), and the four `window-*` glyphs (Windows title-bar controls).
+    /// button), `chevrons-up-down` (the environment and connection pickers),
+    /// and the four `window-*` glyphs (Windows title-bar controls).
     /// Adding one to this list without adding the file must fail here, not on
     /// screen.
     #[test]
@@ -81,6 +82,7 @@ mod tests {
             "icons/check.svg",
             "icons/loader.svg",
             "icons/undo-2.svg",
+            "icons/chevrons-up-down.svg",
             "icons/window-minimize.svg",
             "icons/window-maximize.svg",
             "icons/window-restore.svg",

@@ -58,6 +58,7 @@ default-members = [
     "crates/dodo-json-formatter",
     "crates/dodo-mermaid",
     "crates/dodo-paths",
+    "crates/dodo-ui",
     "crates/dodo-updater",
 ]
 # `repro` is a standalone GPUI window-lifecycle reproduction, excluded for the
@@ -131,6 +132,7 @@ dodo-app-icon = { path = "crates/dodo-app-icon" }
 # environment. `main.rs`'s own `paths` module is the seam: it reads the one thing
 # a pure crate cannot — the target triple `build.rs` embedded — and hands it over.
 dodo-paths = { path = "crates/dodo-paths" }
+dodo-ui = { path = "crates/dodo-ui" }
 # Every string dodo shows a user. The catalogue is reachable without `gpui` —
 # a pure model holds a `Str` and a test renders it with no window — which is why
 # the UI half (the gpui global, `Language::current` / `set`, `t()`) is behind the

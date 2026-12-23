@@ -26,7 +26,8 @@ Two mechanical traps follow:
 ## Kernel crates: used by everything, dependent on nothing
 
 `dodo-i18n` (every user-visible string), `dodo-app-icon` (the icon set), `dodo-paths` (where dodo's
-files live) and `dodo-dialog-slot` (one dialog at a time) came out of `src/` on 2026-08-15. Dozens
+files live) and `dodo-dialog-slot` (one dialog at a time) came out of `src/` on 2026-08-15;
+`dodo-ui` (the controls the tool screens and Settings share) joined them with the redesign. Dozens
 of modules use each and none of them needs the rest of dodo. Four rules govern them:
 
 - **The graph stays wide and shallow.** They do not depend on each other, because a chain of small
@@ -38,7 +39,7 @@ of modules use each and none of them needs the rest of dodo. Four rules govern t
   lives in `main.rs`'s `paths` module, so no kernel crate needs a build script.
 - **A gpui `Global` is identified by its type, so there can be exactly one of it**, and it has to
   sit where the binary and every feature crate can both name it. That is the whole argument for two
-  of these four: the active-language global and `t()` moved into `dodo-i18n` behind an opt-in `gpui`
+  of these five: the active-language global and `t()` moved into `dodo-i18n` behind an opt-in `gpui`
   feature the moment `dodo-cleaner` had to render a `Str` from outside the binary, and
   `src/dialog_slot.rs` had to become `crates/dodo-dialog-slot` the moment the updater left — a copy
   on each side of a crate boundary is *two* slots, and the duplicate-dialog defect it exists to

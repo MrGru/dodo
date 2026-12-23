@@ -1744,6 +1744,7 @@ dependencies = [
  "dodo-json-formatter",
  "dodo-mermaid",
  "dodo-paths",
+ "dodo-ui",
  "dodo-updater",
  "futures-channel",
  "futures-util",
@@ -1771,6 +1772,7 @@ dependencies = [
  "dodo-app-icon",
  "dodo-i18n",
  "dodo-paths",
+ "dodo-ui",
  "gpui-kit",
  "percent-encoding",
  "reqwest",
@@ -1812,6 +1814,7 @@ dependencies = [
  "dodo-app-icon",
  "dodo-i18n",
  "dodo-paths",
+ "dodo-ui",
  "gpui-kit",
  "mysql",
  "percent-encoding",
@@ -1841,6 +1844,7 @@ dependencies = [
  "dodo-app-icon",
  "dodo-i18n",
  "dodo-paths",
+ "dodo-ui",
  "futures-util",
  "gpui-kit",
  "serde",
@@ -1928,6 +1932,13 @@ dependencies = [
 [[package]]
 name = "dodo-paths"
 version = "0.1.0"
+
+[[package]]
+name = "dodo-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+]
 
 [[package]]
 name = "dodo-updater"

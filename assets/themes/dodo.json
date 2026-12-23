@@ -115,7 +115,7 @@
       },
       "highlight": {
         "editor.foreground": "#F1F5F9",
-        "editor.background": "#0B0E15",
+        "editor.background": "#121621",
         "editor.active_line.background": "#FFFFFF0B",
         "editor.line_number": "#64748B",
         "editor.active_line_number": "#94A3B8",
@@ -315,7 +315,7 @@
       },
       "highlight": {
         "editor.foreground": "#0F172A",
-        "editor.background": "#F8FAFC",
+        "editor.background": "#FFFFFF",
         "editor.active_line.background": "#0F172A0B",
         "editor.line_number": "#64748B",
         "editor.active_line_number": "#475569",

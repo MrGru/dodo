@@ -60,8 +60,10 @@
 //! whether it parses — and the Encoder/Decoder — the format and a JWT's
 //! algorithm and expiry. The others arrive with their own screens.
 //!
-//! Every tool sits inside the pane's `p_4` gutter except the Diagram, whose
-//! dot-grid canvas runs edge to edge with its controls floating over it.
+//! A tool either fills the pane edge to edge, splitting it with hairlines as
+//! the redesign does, or sits inside the pane's `p_4` gutter in a frame of its
+//! own; [`edge_to_edge`] is the list. A tool moves onto it when its screen
+//! drops that frame.
 
 mod spotlight;
 mod tabs;
@@ -209,9 +211,20 @@ const SIDEBAR_ICON_SIZE: f32 = 17.;
 /// own 34px overridden.
 const TITLEBAR_HEIGHT: f32 = 40.;
 const STATUS_BAR_HEIGHT: f32 = 26.;
+/// Whether this tool is drawn to the pane's own edges rather than inside its
+/// `p_4` gutter.
+fn edge_to_edge(view: View) -> bool {
+    matches!(
+        view,
+        View::ApiExplorer | View::Docker | View::Database | View::Diagram
+    )
+}
+
 /// The pane's own chrome around the tool: `p_4` left and right, and `p_4` top
-/// and bottom. The title and status bars' heights are added on top of the
-/// vertical figure by [`window_min_size`].
+/// and bottom. An [`edge_to_edge`] tool gets this back as room, and the floors
+/// count it for every tool so that switching never moves them. The title and
+/// status bars' heights are added on top of the vertical figure by
+/// [`window_min_size`].
 const PANE_CHROME_WIDTH: f32 = 32.;
 const PANE_CHROME_HEIGHT: f32 = 32.;
 
@@ -924,8 +937,7 @@ impl Layout {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            // The canvas is the one tool drawn edge to edge — see the module doc.
-            .when(view != View::Diagram, |this| this.p_4())
+            .when(!edge_to_edge(view), |this| this.p_4())
             .child(main_pane().child(self.panes.place(view, tool_box())))
     }
 

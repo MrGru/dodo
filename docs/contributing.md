@@ -61,6 +61,7 @@ Change it only in its own reviewed commit, and pass `--locked` otherwise.
 │   ├── dodo-app-icon/        # AppIcon enum mapping icon names to embedded SVG paths
 │   ├── dodo-paths/           # Where persisted files live, per platform
 │   ├── dodo-dialog-slot/     # The one-dialog-at-a-time slot
+│   ├── dodo-ui/              # The few controls the tool screens share: tabs, tags, buttons
 │   ├── dodo-{api-explorer,cleaner,database,docker,input-method,updater}/  # Feature crates
 │   ├── dodo-{json-formatter,encoder-decoder}/   # Single-file feature crates
 │   └── dodo-ime-core/                           # Pure input-method engine

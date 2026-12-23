@@ -26,6 +26,7 @@ dodo-i18n = { path = "../dodo-i18n", features = ["gpui"] }
 # `services::consent_store` writes `script-consent.json`. `src/paths.rs` here
 # is the seam that resolves the host; see its module doc.
 dodo-paths = { path = "../dodo-paths" }
+dodo-ui = { path = "../dodo-ui" }
 # Only the twenty-seven files under `views/` and `components/` may name these
 # two. The other 50 — `models`, `services` and `state` — are gpui-free on
 # purpose: the send pipeline's ordering, the QuickJS sandbox, the consent gate,

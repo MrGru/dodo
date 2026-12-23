@@ -1,0 +1,10 @@
+[package]
+name = "dodo-ui"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "The few controls dodo's tool screens and its Settings page share: segments, underline tabs, tags, buttons, table and pane headers."
+
+[dependencies]
+# The 1.0 facade re-exports GPUI; the component crate below resolves to its matching GPUI family.
+gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = ["gpui-pre", "x11", "component"] }

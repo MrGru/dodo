@@ -26,6 +26,7 @@ dodo-i18n = { path = "../dodo-i18n", features = ["gpui"] }
 # the crate where the two spellings agreeing matters most — a disagreement
 # would orphan every saved connection.
 dodo-paths = { path = "../dodo-paths" }
+dodo-ui = { path = "../dodo-ui" }
 # Only the seventeen files under `views/` and `components/` may name these two.
 # The other 35 — `models`, `services` and `state` — are gpui-free on purpose:
 # the URI parser, the identity/write boundary, the value decoding, the four
