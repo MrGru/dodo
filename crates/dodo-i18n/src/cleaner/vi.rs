@@ -199,9 +199,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::WarningCount(count) => {
                 format!("{count} cảnh báo").into()
             }
-        Text::SelectedSummary { count, size } => {
-                format!("Đã chọn {count} · {size}").into()
-            }
+        Text::Categories => "Danh mục".into(),
         Text::ScanWarningsSummary(count) => {
                 format!("{count} vị trí không thể quét").into()
             }

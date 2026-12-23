@@ -66,7 +66,8 @@ during layout or prepaint records the state without dirtying the window and then
 unrelated event. That is what made the Cleaner's result rows appear only after some resize
 sequences.
 
-The table therefore keeps the pre-`2dd735c` **fixed-column** path and accepts horizontal scrolling;
+The table therefore keeps the pre-`2dd735c` **fixed-column** path and accepts horizontal scrolling
+(its path column follows the *window's* width, which is known before layout);
 `src/views/results_table.rs` records why feeding prepaint measurements back into the view is unsafe,
 and `cleaner_view.rs` carries the headless layout-state regression test.
 

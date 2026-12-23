@@ -1795,6 +1795,7 @@ dependencies = [
  "dodo-app-icon",
  "dodo-i18n",
  "dodo-paths",
+ "dodo-ui",
  "gpui-kit",
  "objc2 0.6.4",
  "objc2-app-kit 0.3.2",

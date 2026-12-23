@@ -99,7 +99,7 @@ samples! {
     with ItemsFound(NUMBER) [NUMBER_TEXT];
     with SafeItemsCount(NUMBER) [NUMBER_TEXT];
     with WarningCount(NUMBER) [NUMBER_TEXT];
-    with SelectedSummary { count: NUMBER, size: DETAIL.into() } [NUMBER_TEXT, DETAIL];
+    plain Categories;
     with ScanWarningsSummary(NUMBER) [NUMBER_TEXT];
     plain ScanWarningsShowDetails;
     plain ScanWarningsHideDetails;

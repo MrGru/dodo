@@ -133,10 +133,7 @@ pub enum Text {
     ItemsFound(usize),
     SafeItemsCount(usize),
     WarningCount(usize),
-    SelectedSummary {
-        count: usize,
-        size: String,
-    },
+    Categories,
     ScanWarningsSummary(usize),
     ScanWarningsShowDetails,
     ScanWarningsHideDetails,

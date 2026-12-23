@@ -17,24 +17,29 @@
 //! that `CleanerView` owns, so a *strong* back-reference would be a cycle.
 //!
 //! The column set follows the original fixed `DataTable` path: row data can
-//! change the row count, never the table's layout. This deliberately accepts
-//! horizontal scrolling at narrow widths instead of feeding a prepaint width
-//! measurement back into the view. The actions column is fixed at the width
+//! change the row count, never the table's layout. The path column takes up a
+//! wide window's slack, from the *window's* width ([`path_width`]), which is
+//! known before layout; this deliberately accepts horizontal scrolling at
+//! narrow widths instead of feeding a prepaint width measurement back into the
+//! view. Cells have no vertical padding and centre their own contents, as
+//! `dodo-database`'s grid does. The actions column is fixed at the width
 //! needed by all four supported icon buttons, and the trailing gutter keeps
 //! the table's overlay scrollbar off the last one.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::table::{Column, TableDelegate, TableState};
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
+use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, Size, StyledExt as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Div, Image, ImageFormat, ImageSource,
+    AnyElement, App, ClipboardItem, Context, Div, Edges, Entity, Image, ImageFormat, ImageSource,
     InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, WeakEntity, Window, div, img,
-    px,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, TextAlign, WeakEntity, Window,
+    div, img, px,
 };
 
 use super::CleanerView;
@@ -46,11 +51,45 @@ use crate::core::risk::{ItemCapability, RiskLevel};
 use crate::i18n::{Str, cleaner, t};
 
 const CHECKBOX_COLUMN_WIDTH: gpui_kit::Pixels = px(36.);
-const RISK_COLUMN_WIDTH: gpui_kit::Pixels = px(112.);
-const SIZE_COLUMN_WIDTH: gpui_kit::Pixels = px(90.);
+const NAME_COLUMN_WIDTH: gpui_kit::Pixels = px(168.);
+const PATH_COLUMN_MIN_WIDTH: gpui_kit::Pixels = px(144.);
+/// The longest risk in any language: the Vietnamese "User Data".
+const RISK_COLUMN_WIDTH: gpui_kit::Pixels = px(148.);
+const SIZE_COLUMN_WIDTH: gpui_kit::Pixels = px(96.);
 /// Four 20 px icon buttons, three 4 px gaps and the cell's 16 px padding.
 const ACTIONS_COLUMN_WIDTH: gpui_kit::Pixels = px(108.);
 const TRAILING_GUTTER: gpui_kit::Pixels = px(16.);
+
+/// Everything in the window beside the path column: the tool rail, the
+/// categories, the table's margins and its other columns.
+const BESIDE_PATH: gpui_kit::Pixels = px(876.);
+
+/// The rows' and the header's heights, as multiples of the base text size.
+const ROW_HEIGHT_REMS: f32 = 2.25;
+const HEADER_HEIGHT_REMS: f32 = 1.875;
+
+const CELL_PADDING: Edges<gpui_kit::Pixels> = Edges {
+    top: px(0.),
+    bottom: px(0.),
+    left: px(8.),
+    right: px(8.),
+};
+
+/// The path column's width in a window this wide: what the other columns leave
+/// it, so that in dodo's default window a row's size is still on screen.
+fn path_width(window_width: gpui_kit::Pixels) -> gpui_kit::Pixels {
+    (window_width - BESIDE_PATH).max(PATH_COLUMN_MIN_WIDTH)
+}
+
+/// The table itself: hairlines between rows and no frame of its own.
+pub(super) fn grid(table: &Entity<TableState<ResultsTableDelegate>>, cx: &App) -> impl IntoElement {
+    let base = cx.theme().font_size;
+    DataTable::new(table)
+        .bordered(false)
+        .scrollbar_visible(true, true)
+        .with_size(Size::Size(base * ROW_HEIGHT_REMS))
+        .header_row_height(base * HEADER_HEIGHT_REMS)
+}
 
 /// One visible row action and the capability that earns it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -171,6 +210,9 @@ pub struct ResultsTableDelegate {
     /// per frame would re-copy and re-hash every visible icon sixty times a
     /// second for a value that cannot change until the items do.
     icons: HashMap<CleanableItemId, Arc<Image>>,
+    path_width: gpui_kit::Pixels,
+    /// What a path is shortened to `~` by.
+    home: Option<PathBuf>,
 }
 
 impl ResultsTableDelegate {
@@ -181,7 +223,16 @@ impl ResultsTableDelegate {
             selected_ids: HashSet::new(),
             category: CleanerCategory::SystemJunk,
             icons: HashMap::new(),
+            path_width: PATH_COLUMN_MIN_WIDTH,
+            home: std::env::home_dir(),
         }
+    }
+
+    /// Sizes the path column for a window this wide. `true` means it changed
+    /// and the caller owes the table a `refresh`.
+    pub fn fit_window(&mut self, window_width: gpui_kit::Pixels) -> bool {
+        let width = path_width(window_width);
+        std::mem::replace(&mut self.path_width, width) != width
     }
 
     /// Replaces what the grid shows. The caller (`CleanerView::render`, via
@@ -411,46 +462,37 @@ impl ResultsTableDelegate {
         let (label, color) = risk_look(item.risk, cx);
         h_flex()
             .size_full()
-            .items_center()
-            .child(
-                div()
-                    .px_2()
-                    .rounded(cx.theme().radius)
-                    .bg(color.opacity(0.12))
-                    .text_color(color)
-                    .text_xs()
-                    .child(t(label, cx)),
-            )
+            .child(dodo_ui::tag(t(label, cx), Some(color), cx))
             .into_any_element()
     }
 
-    fn render_size_cell(&self, item: &CleanableItem, _cx: &App) -> AnyElement {
+    fn render_size_cell(&self, item: &CleanableItem, cx: &App) -> AnyElement {
         div()
             .size_full()
             .flex()
             .items_center()
             .justify_end()
-            .text_sm()
+            .font_family(cx.theme().mono_font_family.clone())
+            .font_semibold()
             .child(CleanerView::format_bytes(item.logical_size))
             .into_any_element()
     }
 
-    fn render_path_cell(&self, item: &CleanableItem, _cx: &App) -> AnyElement {
+    /// The path from the home folder down; the tooltip has all of it.
+    fn render_path_cell(&self, item: &CleanableItem, cx: &App) -> AnyElement {
         let path_text = SharedString::from(item.path.display().to_string());
+        let short = shorten(&item.path, self.home.as_deref());
         div()
             .id(("cleaner-row-path", item.id.0))
             .size_full()
             .min_w_0()
             .flex()
             .items_center()
-            .text_sm()
-            .tooltip({
-                let path_text = path_text.clone();
-                move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(path_text.clone()).build(window, cx)
-                }
+            .font_family(cx.theme().mono_font_family.clone())
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(path_text.clone()).build(window, cx)
             })
-            .child(div().min_w_0().truncate().child(path_text))
+            .child(div().min_w_0().truncate().child(short))
             .into_any_element()
     }
 
@@ -487,6 +529,7 @@ impl ResultsTableDelegate {
             .ghost()
             .xsmall()
             .icon(icon)
+            .text_color(cx.theme().muted_foreground)
             .tooltip(t(label, cx));
 
         match action {
@@ -533,6 +576,14 @@ impl ResultsTableDelegate {
     }
 }
 
+/// `path` with the home folder written `~`.
+fn shorten(path: &Path, home: Option<&Path>) -> String {
+    home.and_then(|home| path.strip_prefix(home).ok())
+        .map_or_else(|| path.to_path_buf(), |rest| Path::new("~").join(rest))
+        .display()
+        .to_string()
+}
+
 /// The per-application icon a scanner captured, if this item has one — the
 /// one place that knows both metadata variants carry the same kind of
 /// payload.
@@ -562,9 +613,14 @@ impl TableDelegate for ResultsTableDelegate {
         if self.shows_selection() && col_ix == 0 {
             return self.render_header_select_cell(cx);
         }
-        div()
+        let column = self.column(col_ix, cx);
+        h_flex()
             .size_full()
-            .child(self.column(col_ix, cx).name.clone())
+            .when(column.align == TextAlign::Right, |this| this.justify_end())
+            .text_size(dodo_ui::scaled(10.5))
+            .font_semibold()
+            .text_color(dodo_ui::faint(cx))
+            .child(column.name.to_uppercase())
             .into_any_element()
     }
 
@@ -578,17 +634,21 @@ impl TableDelegate for ResultsTableDelegate {
                 .resizable(false)
                 .movable(false)
                 .selectable(false),
-            1 => Column::new("name", t(cleaner::Text::ColumnName, cx)).min_width(px(140.)),
-            2 => Column::new("risk", t(cleaner::Text::ColumnRisk, cx))
+            1 => Column::new("name", t(cleaner::Text::ColumnName, cx))
+                .width(NAME_COLUMN_WIDTH)
+                .min_width(px(140.)),
+            2 => Column::new("path", t(cleaner::Text::Path, cx))
+                .width(self.path_width)
+                .min_width(PATH_COLUMN_MIN_WIDTH),
+            3 => Column::new("risk", t(cleaner::Text::ColumnRisk, cx))
                 .width(RISK_COLUMN_WIDTH)
                 .min_width(RISK_COLUMN_WIDTH)
                 .selectable(false),
-            3 => Column::new("size", t(cleaner::Text::ColumnSize, cx))
+            4 => Column::new("size", t(cleaner::Text::ColumnSize, cx))
                 .width(SIZE_COLUMN_WIDTH)
                 .min_width(SIZE_COLUMN_WIDTH)
                 .text_right()
                 .selectable(false),
-            4 => Column::new("path", t(cleaner::Text::Path, cx)).min_width(px(160.)),
             5 => Column::new("actions", t(cleaner::Text::ColumnActions, cx))
                 .width(ACTIONS_COLUMN_WIDTH)
                 .min_width(ACTIONS_COLUMN_WIDTH)
@@ -599,6 +659,7 @@ impl TableDelegate for ResultsTableDelegate {
                 .selectable(false),
             _ => Column::new("", ""),
         }
+        .paddings(CELL_PADDING)
     }
 
     /// The strip after the last column. Widened from the library's 12 px to
@@ -649,22 +710,58 @@ impl TableDelegate for ResultsTableDelegate {
             return div().into_any_element();
         };
         let col_ix = col_ix + (!self.shows_selection()) as usize;
-        match col_ix {
+        let cell = match col_ix {
             0 => self.render_select_cell(item, cx),
             1 => self.render_name_cell(item, cx),
-            2 => self.render_risk_cell(item, cx),
-            3 => self.render_size_cell(item, cx),
-            4 => self.render_path_cell(item, cx),
+            2 => self.render_path_cell(item, cx),
+            3 => self.render_risk_cell(item, cx),
+            4 => self.render_size_cell(item, cx),
             5 => self.render_actions_cell(item, cx),
             _ => div().into_any_element(),
-        }
+        };
+        div()
+            .size_full()
+            .text_size(dodo_ui::scaled(12.))
+            .child(cell)
+            .into_any_element()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::RowAction;
+    use std::path::Path;
+
+    use gpui_kit::px;
+
+    use super::{
+        ACTIONS_COLUMN_WIDTH, CHECKBOX_COLUMN_WIDTH, NAME_COLUMN_WIDTH, RISK_COLUMN_WIDTH,
+        RowAction, SIZE_COLUMN_WIDTH, TRAILING_GUTTER, path_width, shorten,
+    };
     use crate::core::risk::ItemCapability;
+
+    /// 304 is the collapsed tool rail, the categories and the table's margins.
+    #[test]
+    fn a_rows_size_is_on_screen_in_the_default_window_and_all_of_it_in_a_wide_one() {
+        let through_size = |window| {
+            CHECKBOX_COLUMN_WIDTH
+                + NAME_COLUMN_WIDTH
+                + path_width(window)
+                + RISK_COLUMN_WIDTH
+                + SIZE_COLUMN_WIDTH
+        };
+        assert!(through_size(px(900.)) <= px(900. - 304.));
+        assert!(
+            through_size(px(1440.)) + ACTIONS_COLUMN_WIDTH + TRAILING_GUTTER <= px(1440. - 304.)
+        );
+    }
+
+    #[test]
+    fn a_path_is_shortened_only_under_the_home_folder() {
+        let home = Some(Path::new("/Users/ada"));
+        assert_eq!(shorten(Path::new("/Users/ada/x/y"), home), "~/x/y");
+        assert_eq!(shorten(Path::new("/Users/adam/x"), home), "/Users/adam/x");
+        assert_eq!(shorten(Path::new("/x"), None), "/x");
+    }
 
     #[test]
     fn row_actions_follow_supported_capabilities_in_order() {

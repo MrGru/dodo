@@ -2,15 +2,14 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::button::{
-    Button, ButtonCustomVariant, ButtonVariant, ButtonVariants as _,
-};
+use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogButtonProps;
 use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::table::{DataTable, TableState};
+use gpui_kit::component::table::TableState;
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
+    ActiveTheme, Disableable as _, Icon, Selectable as _, Sizable as _, StyledExt as _, h_flex,
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -45,7 +44,7 @@ use crate::services::ignore_store::{
 };
 use crate::state::{CategoryState, CleanerState, default_scanners};
 use crate::views::results_sync::{ResultsSync, ResultsSyncKey, ResultsSyncPlan};
-use crate::views::results_table::{ResultsTableDelegate, category_icon};
+use crate::views::results_table::{self, ResultsTableDelegate, category_icon};
 #[cfg(target_os = "macos")]
 use crate::views::uninstall_review_dialog;
 
@@ -852,7 +851,7 @@ impl CleanerView {
         let started = state.started_at()?;
         let finished = state.finished_at()?;
         let duration = finished.duration_since(started).ok()?;
-        Some(format!("· {:.1}s", duration.as_secs_f64()))
+        Some(format!("{:.1}s", duration.as_secs_f64()))
     }
 
     fn section_label(section: CleanerSection) -> Str {
@@ -860,14 +859,6 @@ impl CleanerView {
             CleanerSection::Cleanup => cleaner::Text::SectionCleanup.into(),
             CleanerSection::Applications => cleaner::Text::SectionApplications.into(),
             CleanerSection::Advanced => cleaner::Text::SectionAdvanced.into(),
-        }
-    }
-
-    fn section_icon(section: CleanerSection) -> AppIcon {
-        match section {
-            CleanerSection::Cleanup => AppIcon::BrushCleaning,
-            CleanerSection::Applications => AppIcon::LayoutDashboard,
-            CleanerSection::Advanced => AppIcon::Sliders,
         }
     }
 
@@ -939,27 +930,12 @@ impl CleanerView {
         }
     }
 
-    /// The colour scheme for one sidebar row (section header or category).
-    /// `active` gets a tinted rest background on top of the same
-    /// hover/press tint everything else gets, so a selected row still reads
-    /// as "more selected" on hover rather than losing its highlight. No
-    /// left border here — the accent colour, background tint and bold text
-    /// alone carry "selected" (req #3).
-    fn sidebar_row_variant(cx: &App, active: bool) -> ButtonCustomVariant {
-        let base = ButtonCustomVariant::new(cx)
-            .hover(cx.theme().primary.opacity(0.08))
-            .active(cx.theme().primary_active.opacity(0.16));
-        if active {
-            base.color(cx.theme().primary.opacity(0.12))
-        } else {
-            base
-        }
-    }
-
-    /// The compact per-category indicator in the sidebar (req #4): a
+    /// The compact per-category indicator in the sidebar (req #4), beside the
+    /// category's name so that the sizes keep one right edge: a
     /// `Spinner` while scanning or cancelling, a small check/warning/error
     /// glyph once there is an outcome to show, nothing for a category that
-    /// has never been scanned or whose scan was cancelled outright.
+    /// has never been scanned or whose scan was cancelled outright. The check
+    /// gives way to the size beside it, which says the same and more.
     ///
     /// The mapping is [`ScanState::indicator`], not a `match` here: this
     /// function's previous version said all of the above in its doc comment
@@ -972,6 +948,9 @@ impl CleanerView {
                 .xsmall()
                 .color(cx.theme().primary)
                 .into_any_element(),
+            ScanIndicator::Success if self.category_size(category).is_some() => {
+                div().into_any_element()
+            }
             ScanIndicator::Success => Icon::new(AppIcon::CircleCheck)
                 .size_3()
                 .text_color(cx.theme().success.opacity(0.7))
@@ -988,7 +967,7 @@ impl CleanerView {
         }
     }
 
-    /// One tree group in the sidebar: the section's own header row, then —
+    /// One tree group in the sidebar: the section's own title, then —
     /// independently of every other section — its categories only while
     /// `CleanerState::is_section_expanded` says this section is expanded
     /// (req #2: each section owns its own expanded/collapsed bit).
@@ -998,40 +977,30 @@ impl CleanerView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let expanded = self.state.is_section_expanded(section);
-        let accent_color = if expanded {
-            cx.theme().primary
-        } else {
-            cx.theme().muted_foreground
-        };
+        let label = t(Self::section_label(section), cx);
         let mut rows = vec![
             Button::new(format!("cleaner-section-{section:?}"))
-                .custom(Self::sidebar_row_variant(cx, expanded))
+                .ghost()
+                .accessibility_label(label.clone())
+                .flex_shrink_0()
                 .w_full()
+                .h_auto()
+                .px(px(10.))
+                .py(px(6.))
+                .mt(px(6.))
+                .text_color(dodo_ui::faint(cx))
                 .child(
                     h_flex()
                         .w_full()
-                        .items_center()
                         .justify_between()
                         .gap_2()
                         .child(
-                            h_flex()
+                            div()
                                 .min_w_0()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    Icon::new(Self::section_icon(section))
-                                        .size_4()
-                                        .flex_shrink_0()
-                                        .text_color(accent_color),
-                                )
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_color(accent_color)
-                                        .when(expanded, |div| div.font_bold())
-                                        .child(t(Self::section_label(section), cx)),
-                                ),
+                                .truncate()
+                                .text_size(dodo_ui::scaled(10.5))
+                                .font_semibold()
+                                .child(label.to_uppercase()),
                         )
                         .child(
                             Icon::new(if expanded {
@@ -1040,8 +1009,7 @@ impl CleanerView {
                                 AppIcon::ChevronRight
                             })
                             .size_3()
-                            .flex_shrink_0()
-                            .text_color(accent_color),
+                            .flex_shrink_0(),
                         ),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1061,63 +1029,108 @@ impl CleanerView {
         rows
     }
 
+    /// One category: its name and what its last scan found. The accent colour
+    /// and its tint carry "selected" (req #3).
     fn render_category_row(&self, category: CleanerCategory, cx: &mut Context<Self>) -> AnyElement {
         let active = self.state.selected_category() == category;
-        let accent_color = if active {
-            cx.theme().primary
+        let label = t(Self::category_label(category), cx);
+        let (text, size) = if active {
+            (cx.theme().primary, cx.theme().primary)
         } else {
-            cx.theme().muted_foreground
+            (cx.theme().muted_foreground, dodo_ui::faint(cx))
         };
         Button::new(format!("cleaner-category-{category:?}"))
-            .custom(Self::sidebar_row_variant(cx, active))
+            .ghost()
+            .selected(active)
+            .accessibility_label(label.clone())
+            .flex_shrink_0()
             .w_full()
+            .h_auto()
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(6.))
+            .text_color(text)
+            .when(active, |row| row.bg(cx.theme().primary.opacity(0.11)))
             .child(
                 h_flex()
                     .w_full()
-                    .items_center()
                     .justify_between()
                     .gap_2()
-                    .pl_6()
                     .child(
                         h_flex()
                             .min_w_0()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                Icon::new(category_icon(category))
-                                    .size_4()
-                                    .flex_shrink_0()
-                                    .text_color(accent_color),
-                            )
+                            .gap_1p5()
                             .child(
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_color(accent_color)
-                                    .when(active, |div| div.font_bold())
-                                    .child(t(Self::category_label(category), cx)),
+                                    .text_size(dodo_ui::scaled(12.))
+                                    .when(active, |div| div.font_medium())
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .child(self.render_scan_state_glyph(category, cx)),
                             ),
                     )
-                    .child(
-                        h_flex()
+                    .children(self.category_size(category).map(|bytes| {
+                        div()
                             .flex_shrink_0()
-                            .items_center()
-                            .gap_1p5()
-                            .when_some(self.category_size(category), |row, bytes| {
-                                row.child(
-                                    div()
-                                        .text_xs()
-                                        .font_family(cx.theme().mono_font_family.clone())
-                                        .text_color(accent_color)
-                                        .child(Self::format_bytes(bytes)),
-                                )
-                            })
-                            .child(self.render_scan_state_glyph(category, cx)),
-                    ),
+                            .text_size(dodo_ui::scaled(11.))
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_color(size)
+                            .child(Self::format_bytes(bytes))
+                    })),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.set_selected_category(category, cx);
             }))
+            .into_any_element()
+    }
+
+    /// The left pane: every category under its section, headed by the total
+    /// of what the scans so far found.
+    ///
+    /// Absolute inside its own column, so the length of the list never counts
+    /// towards the page's height: at a small window the pane would otherwise
+    /// scroll as a whole, and carry the Review & Clean bar off the bottom.
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let total = self
+            .state
+            .storage_health()
+            .map(|health| Self::format_bytes(health.total()));
+        let pane = v_flex()
+            .absolute()
+            .inset_0()
+            .bg(dodo_ui::surface(cx))
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .child(
+                dodo_ui::pane_header(cx)
+                    .child(dodo_ui::pane_title(t(cleaner::Text::Categories, cx)))
+                    .children(total.map(|total| dodo_ui::tag(total, Some(cx.theme().primary), cx))),
+            )
+            .child(
+                v_flex()
+                    .id("cleaner-categories")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(10.))
+                    .pb(px(8.))
+                    .gap(px(2.))
+                    .children(
+                        CleanerSection::ALL
+                            .into_iter()
+                            .flat_map(|section| self.render_section_group(section, cx)),
+                    ),
+            );
+        div()
+            .relative()
+            .flex_shrink_0()
+            .w(px(224.))
+            .child(pane)
             .into_any_element()
     }
 
@@ -1183,8 +1196,8 @@ impl CleanerView {
         let chip = |dot: Hsla, label: Str, bytes: u64, cx: &App| {
             h_flex()
                 .items_center()
-                .gap_1p5()
-                .text_xs()
+                .gap(px(5.))
+                .text_size(dodo_ui::scaled(11.5))
                 .text_color(cx.theme().muted_foreground)
                 .child(div().size(px(6.)).flex_shrink_0().rounded_full().bg(dot))
                 .child(t(label, cx))
@@ -1198,7 +1211,7 @@ impl CleanerView {
         };
 
         let ring = ProgressCircle::new("cleaner-health-ring")
-            .size(px(56.))
+            .size(px(64.))
             .flex_shrink_0()
             .color(cx.theme().primary)
             .value(f32::from(percent))
@@ -1207,7 +1220,7 @@ impl CleanerView {
             .when(health.is_some(), |ring| {
                 ring.child(
                     div()
-                        .text_xs()
+                        .text_size(dodo_ui::scaled(13.))
                         .font_bold()
                         .font_family(mono.clone())
                         .child(format!("{percent}%")),
@@ -1217,17 +1230,22 @@ impl CleanerView {
         let summary = v_flex()
             .min_w_0()
             .gap_1p5()
-            .child(div().text_base().font_bold().child(match health {
-                Some(health) => t(
-                    cleaner::Text::ReclaimableAmount(Self::format_bytes(health.total())),
-                    cx,
-                ),
-                None => t(cleaner::Text::HealthNotScanned, cx),
-            }))
+            .child(
+                div()
+                    .text_size(dodo_ui::scaled(15.))
+                    .font_bold()
+                    .child(match health {
+                        Some(health) => t(
+                            cleaner::Text::ReclaimableAmount(Self::format_bytes(health.total())),
+                            cx,
+                        ),
+                        None => t(cleaner::Text::HealthNotScanned, cx),
+                    }),
+            )
             .child(if health.is_some() {
                 h_flex()
                     .flex_wrap()
-                    .gap_x_3()
+                    .gap_x(px(14.))
                     .gap_y_1()
                     .child(chip(
                         cx.theme().success,
@@ -1250,7 +1268,7 @@ impl CleanerView {
                     .into_any_element()
             } else {
                 div()
-                    .text_xs()
+                    .text_size(dodo_ui::scaled(11.5))
                     .text_color(cx.theme().muted_foreground)
                     .child(t(cleaner::Text::HealthNotScannedHint, cx))
                     .into_any_element()
@@ -1260,6 +1278,7 @@ impl CleanerView {
         // inner card, radii concentric (14 outside, 10 inside, 4 between).
         div()
             .flex_shrink_0()
+            .mx(px(14.))
             .p_1()
             .rounded(px(14.))
             .border_1()
@@ -1271,8 +1290,8 @@ impl CleanerView {
                     .items_center()
                     .justify_between()
                     .gap_3()
-                    .px_4()
-                    .py_3()
+                    .px(px(18.))
+                    .py(px(16.))
                     .rounded(px(10.))
                     .bg(cx.theme().popover)
                     .child(
@@ -1284,20 +1303,19 @@ impl CleanerView {
                             .child(summary),
                     )
                     .child(
-                        Button::new("cleaner-smart-scan")
-                            .primary()
-                            .small()
-                            .icon(Icon::new(AppIcon::Refresh))
-                            .label(t(cleaner::Text::SmartScan, cx))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.smart_scan(window, cx)),
-                            ),
+                        dodo_ui::primary(
+                            "cleaner-smart-scan",
+                            t(cleaner::Text::SmartScan, cx),
+                            false,
+                        )
+                        .icon(AppIcon::Refresh)
+                        .on_click(cx.listener(|this, _, window, cx| this.smart_scan(window, cx))),
                     ),
             )
             .into_any_element()
     }
 
-    /// The Review & Clean bar pinned under the results: the one place a
+    /// The Review & Clean bar pinned under the results, edge to edge: the one place a
     /// cleanup starts, and it only ever opens the confirmation sheet
     /// (`confirm_cleanup`). Absent where there is nothing to clean — before a
     /// result, for an empty one, and for Trash, whose Empty Trash is its own
@@ -1322,28 +1340,24 @@ impl CleanerView {
                 .items_center()
                 .justify_between()
                 .gap_3()
-                .px_3()
-                .py_2()
-                .rounded(cx.theme().radius)
-                .border_1()
+                .px(px(16.))
+                .py(px(10.))
+                .border_t_1()
                 .border_color(cx.theme().border)
-                .bg(cx.theme().sidebar)
+                .bg(dodo_ui::surface(cx))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_xs()
+                        .text_size(dodo_ui::scaled(12.))
                         .text_color(cx.theme().muted_foreground)
                         .child(t(cleaner::Text::ReviewNote, cx)),
                 )
                 .child(
-                    Button::new("cleaner-clean-selected")
-                        .primary()
-                        .small()
-                        .flex_shrink_0()
-                        .disabled(is_busy || selected_count == 0)
-                        .label(if selected_count > 0 {
+                    dodo_ui::primary(
+                        "cleaner-clean-selected",
+                        if selected_count > 0 {
                             t(
                                 cleaner::Text::ReviewAndClean {
                                     count: selected_count,
@@ -1353,10 +1367,11 @@ impl CleanerView {
                             )
                         } else {
                             t(cleaner::Text::CleanSelected, cx)
-                        })
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.confirm_cleanup(window, cx)),
-                        ),
+                        },
+                        is_busy || selected_count == 0,
+                    )
+                    .flex_shrink_0()
+                    .on_click(cx.listener(|this, _, window, cx| this.confirm_cleanup(window, cx))),
                 )
                 .into_any_element(),
         )
@@ -1396,24 +1411,21 @@ impl CleanerView {
             .child(
                 div()
                     .font_bold()
-                    .text_lg()
+                    .text_size(dodo_ui::scaled(15.))
                     .child(t(Self::category_label(category), cx)),
             )
             .child(
                 div()
-                    .text_sm()
+                    .text_size(dodo_ui::scaled(12.))
                     .text_color(cx.theme().muted_foreground)
                     .max_w(px(360.))
                     .text_center()
                     .child(t(cleaner::Text::ScanDescription, cx)),
             )
             .child(
-                Button::new("cleaner-scan")
-                    .primary()
-                    .label(t(cleaner::Text::Scan, cx))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.start_scan(category, window, cx)
-                    })),
+                dodo_ui::primary("cleaner-scan", t(cleaner::Text::Scan, cx), false).on_click(
+                    cx.listener(move |this, _, window, cx| this.start_scan(category, window, cx)),
+                ),
             )
             .into_any_element()
     }
@@ -1434,14 +1446,16 @@ impl CleanerView {
         v_flex()
             .flex_1()
             .min_h_0()
-            .gap_3()
+            .gap(px(10.))
+            .px(px(14.))
             .child(top)
             .when(state.cleaning(), |container| {
                 container.child(
                     h_flex()
                         .items_center()
                         .gap_2()
-                        .text_sm()
+                        .flex_shrink_0()
+                        .text_size(dodo_ui::scaled(12.))
                         .text_color(cx.theme().muted_foreground)
                         .child(Spinner::new().xsmall())
                         .child(t(cleaner::Text::StatusCleaning, cx)),
@@ -1453,17 +1467,8 @@ impl CleanerView {
             .when_some(state.result(), |container, result| {
                 let mut container = container;
                 if let Some(label) = Self::completeness_label(&result.completeness) {
-                    container = container.child(
-                        div()
-                            .rounded(cx.theme().radius)
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .bg(cx.theme().warning.opacity(0.08))
-                            .px_3()
-                            .py_2()
-                            .text_sm()
-                            .child(t(label, cx)),
-                    );
+                    container =
+                        container.child(notice(Some(cx.theme().warning), cx).child(t(label, cx)));
                 }
                 if !result.warnings.is_empty() {
                     container = container.child(self.render_warnings_block(category, result, cx));
@@ -1529,67 +1534,48 @@ impl CleanerView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let cancelling = state.scan_state() == ScanState::Cancelling;
-        v_flex()
-            .gap_2()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
-            .p_3()
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    // The indeterminate indicator the doc comment above
-                    // promises. Before this it was a bold word alone, so the
-                    // only moving thing on a scanning pane was a counter that
-                    // stands still whenever a scanner is inside one long
-                    // directory.
-                    .child(Spinner::new().xsmall().color(cx.theme().primary))
-                    .child(div().font_bold().child(t(
-                        if cancelling {
-                            cleaner::Text::StatusCancelling
-                        } else {
-                            cleaner::Text::StatusScanning
-                        },
-                        cx,
-                    ))),
-            )
-            .when_some(state.progress(), |this, progress| {
-                this.child(
-                    h_flex()
-                        .gap_3()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(t(
-                            cleaner::Text::EntriesScannedCount(progress.scanned_entries),
-                            cx,
-                        ))
-                        .child(t(
-                            cleaner::Text::BytesDiscovered(Self::format_bytes(
-                                progress.discovered_bytes,
-                            )),
-                            cx,
-                        )),
-                )
-            })
-            .child(
-                h_flex().justify_end().child(
-                    Button::new("cleaner-cancel")
-                        .ghost()
-                        .disabled(cancelling)
-                        .label(t(cleaner::Text::CancelScan, cx))
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.cancel_scan(category, cx)),
-                        ),
+        let facts = state.progress().map(|progress| {
+            [
+                t(
+                    cleaner::Text::EntriesScannedCount(progress.scanned_entries),
+                    cx,
                 ),
+                t(
+                    cleaner::Text::BytesDiscovered(Self::format_bytes(progress.discovered_bytes)),
+                    cx,
+                ),
+            ]
+        });
+        status_strip(
+            Spinner::new().xsmall().color(cx.theme().primary),
+            t(
+                if cancelling {
+                    cleaner::Text::StatusCancelling
+                } else {
+                    cleaner::Text::StatusScanning
+                },
+                cx,
+            ),
+            facts.into_iter().flatten(),
+            cx,
+        )
+        .child(
+            dodo_ui::ghost_small(
+                "cleaner-cancel",
+                t(cleaner::Text::CancelScan, cx),
+                cancelling,
+                cx,
             )
-            .into_any_element()
+            .on_click(cx.listener(move |this, _, _, cx| this.cancel_scan(category, cx))),
+        )
+        .into_any_element()
     }
 
     /// The completed/partial/cancelled/failed summary header (req #8): a
-    /// state glyph and label, compact stat chips when there is a result to
-    /// summarize, and a Rescan action — never selection controls, which
-    /// belong to the results table (req #9).
+    /// state glyph and label, the figures when there is a result to
+    /// summarize, and the actions on the table directly under it — Select
+    /// safe items and Rescan. What is selected is the Review & Clean bar's to
+    /// say.
     fn render_summary_panel(
         &self,
         category: CleanerCategory,
@@ -1645,57 +1631,63 @@ impl CleanerView {
         let warnings_count = result.map(|result| result.warnings.len()).unwrap_or(0);
         let is_busy = self.is_category_busy(category) || self.is_permission_check_pending(category);
 
-        v_flex()
-            .gap_2()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
-            .p_3()
-            .child(
-                h_flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_2()
-                            .child(Icon::new(icon).size_4().text_color(icon_color))
-                            .child(div().font_bold().child(t(label, cx))),
-                    )
-                    .child(
-                        Button::new("cleaner-rescan")
-                            .ghost()
-                            .disabled(is_busy)
-                            .label(t(cleaner::Text::Rescan, cx))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.start_scan(category, window, cx)
-                            })),
-                    ),
-            )
-            .when(result.is_some(), |this| {
-                this.child(
-                    h_flex()
-                        .gap_4()
-                        .text_sm()
-                        .child(t(
-                            cleaner::Text::ReclaimableAmount(Self::format_bytes(reclaimable)),
-                            cx,
-                        ))
-                        .child(t(cleaner::Text::ItemsFound(items_count), cx))
-                        .child(t(cleaner::Text::SafeItemsCount(safe_count), cx))
-                        .when(warnings_count > 0, |row| {
-                            row.child(t(cleaner::Text::WarningCount(warnings_count), cx))
-                        })
-                        .when_some(Self::scan_duration_label(state), |row, duration| {
-                            row.child(
-                                div()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(duration),
+        let mut facts = Vec::new();
+        if result.is_some() {
+            facts.extend([
+                t(
+                    cleaner::Text::ReclaimableAmount(Self::format_bytes(reclaimable)),
+                    cx,
+                ),
+                t(cleaner::Text::ItemsFound(items_count), cx),
+                t(cleaner::Text::SafeItemsCount(safe_count), cx),
+            ]);
+            if warnings_count > 0 {
+                facts.push(t(cleaner::Text::WarningCount(warnings_count), cx));
+            }
+            facts.extend(Self::scan_duration_label(state).map(SharedString::from));
+        }
+
+        status_strip(
+            Icon::new(icon).size_3p5().text_color(icon_color),
+            t(label, cx),
+            facts,
+            cx,
+        )
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .gap_2()
+                .when(
+                    result.is_some() && category != CleanerCategory::TrashBins,
+                    |row| {
+                        row.child(
+                            dodo_ui::ghost_small(
+                                "cleaner-select-safe",
+                                t(cleaner::Text::SelectSafeItems, cx),
+                                self.is_category_busy(category),
+                                cx,
                             )
-                        }),
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| this.select_safe_items(category, cx),
+                            )),
+                        )
+                    },
                 )
-            })
-            .into_any_element()
+                .child(
+                    dodo_ui::ghost_small(
+                        "cleaner-rescan",
+                        t(cleaner::Text::Rescan, cx),
+                        is_busy,
+                        cx,
+                    )
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.start_scan(category, window, cx)
+                        }),
+                    ),
+                ),
+        )
+        .into_any_element()
     }
 
     /// The friendly failure summary (req #18) for [`ScanState::Failed`]: the
@@ -1709,13 +1701,7 @@ impl CleanerView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let expanded = self.expanded_warnings.contains(&category);
-        v_flex()
-            .gap_1()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().danger.opacity(0.08))
-            .p_2()
+        notice(Some(cx.theme().danger), cx)
             .child(
                 h_flex()
                     .items_center()
@@ -1726,10 +1712,10 @@ impl CleanerView {
                             .gap_2()
                             .child(
                                 Icon::new(AppIcon::CircleX)
-                                    .size_4()
+                                    .size_3p5()
                                     .text_color(cx.theme().danger),
                             )
-                            .child(div().text_sm().child(t(cleaner::Text::StatusFailed, cx))),
+                            .child(div().child(t(cleaner::Text::StatusFailed, cx))),
                     )
                     .child(
                         Button::new("cleaner-error-toggle")
@@ -1754,7 +1740,6 @@ impl CleanerView {
             .when(expanded, |this| {
                 this.child(
                     div()
-                        .text_sm()
                         .text_color(cx.theme().muted_foreground)
                         .child(message.to_string()),
                 )
@@ -1772,13 +1757,7 @@ impl CleanerView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let expanded = self.expanded_warnings.contains(&category);
-        v_flex()
-            .gap_1()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().warning.opacity(0.08))
-            .p_2()
+        notice(Some(cx.theme().warning), cx)
             .child(
                 h_flex()
                     .items_center()
@@ -1789,10 +1768,10 @@ impl CleanerView {
                             .gap_2()
                             .child(
                                 Icon::new(AppIcon::AlertTriangle)
-                                    .size_4()
+                                    .size_3p5()
                                     .text_color(cx.theme().warning),
                             )
-                            .child(div().text_sm().child(t(
+                            .child(div().child(t(
                                 cleaner::Text::ScanWarningsSummary(result.warnings.len()),
                                 cx,
                             ))),
@@ -1818,18 +1797,12 @@ impl CleanerView {
                     ),
             )
             .when(expanded, |this| {
-                this.child(
-                    div()
-                        .font_bold()
-                        .text_sm()
-                        .child(t(cleaner::Text::Warnings, cx)),
-                )
-                .children(result.warnings.iter().map(|warning| {
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(warning.message.clone())
-                }))
+                this.child(div().font_bold().child(t(cleaner::Text::Warnings, cx)))
+                    .children(result.warnings.iter().map(|warning| {
+                        div()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(warning.message.clone())
+                    }))
             })
             .into_any_element()
     }
@@ -1839,24 +1812,19 @@ impl CleanerView {
         report: &crate::core::report::CleanupReport,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        v_flex()
-            .gap_1()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
-            .p_2()
+        notice(None, cx)
             .child(div().font_bold().child(t(cleaner::Text::CleanupReport, cx)))
-            .child(div().text_sm().child(t(
+            .child(div().child(t(
                 cleaner::Text::CleanupSuccessCount(report.successes.len()),
                 cx,
             )))
-            .child(div().text_sm().child(t(
+            .child(div().child(t(
                 cleaner::Text::CleanupFailureCount(report.failures.len()),
                 cx,
             )))
             .when(!report.failures.is_empty(), |list| {
                 list.children(report.failures.iter().map(|failure| {
-                    div().text_sm().text_color(cx.theme().danger).child(format!(
+                    div().text_color(cx.theme().danger).child(format!(
                         "{}: {}",
                         failure.path.display(),
                         Self::cleanup_error_text(&failure.error)
@@ -1880,21 +1848,30 @@ impl CleanerView {
             .gap_3()
             .child(
                 div()
-                    .text_lg()
+                    .text_size(dodo_ui::scaled(15.))
                     .font_bold()
                     .child(t(cleaner::Text::ItemsFound(count as usize), cx)),
             )
             .child(
                 div()
-                    .text_sm()
+                    .text_size(dodo_ui::scaled(12.))
+                    .font_family(cx.theme().mono_font_family.clone())
                     .text_color(cx.theme().muted_foreground)
                     .child(Self::format_bytes(size)),
             )
             .child(
                 Button::new("cleaner-empty-trash")
                     .danger()
+                    .small()
+                    .h(px(30.))
                     .disabled(busy || count == 0)
-                    .label(t(cleaner::Text::EmptyTrash, cx))
+                    .accessibility_label(t(cleaner::Text::EmptyTrash, cx))
+                    .child(
+                        div()
+                            .text_size(dodo_ui::scaled(12.))
+                            .font_semibold()
+                            .child(t(cleaner::Text::EmptyTrash, cx)),
+                    )
                     .on_click(
                         cx.listener(|this, _, window, cx| this.confirm_empty_trash(window, cx)),
                     ),
@@ -1902,67 +1879,79 @@ impl CleanerView {
             .into_any_element()
     }
 
-    /// Layer 3 (req #25/#9-#13): the selection toolbar lives directly above
-    /// the table it acts on, and the table body is the only thing that
-    /// scrolls — the toolbar above it and the Review & Clean bar below the
-    /// pane (`render_review_bar`) stay put without any scroll tracking
+    /// Layer 3 (req #25/#9-#13): the table body is the only thing that
+    /// scrolls — the status strip above it and the Review & Clean bar below
+    /// the pane (`render_review_bar`) stay put without any scroll tracking
     /// (req #12).
     fn render_results_area(&self, category: CleanerCategory, cx: &mut Context<Self>) -> AnyElement {
         if category == CleanerCategory::TrashBins {
             return self.render_trash_results_area(cx);
         }
-        let category_state = self.state.category(category);
-        let selected_count = category_state.selected_count();
-        let selected_bytes = category_state.selected_reclaimable_bytes();
-        let is_busy = self.is_category_busy(category);
-
-        v_flex()
+        div()
             .flex_1()
-            .min_h_0()
-            .gap_2()
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        Button::new("cleaner-select-safe")
-                            .ghost()
-                            .disabled(is_busy)
-                            .label(t(cleaner::Text::SelectSafeItems, cx))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.select_safe_items(category, cx)
-                            })),
-                    )
-                    .when(selected_count > 0, |row| {
-                        row.child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(t(
-                                    cleaner::Text::SelectedSummary {
-                                        count: selected_count,
-                                        size: Self::format_bytes(selected_bytes),
-                                    },
-                                    cx,
-                                )),
-                        )
-                    }),
-            )
-            .child(
-                div().flex_1().min_h_0().child(
-                    DataTable::new(&self.results_table)
-                        .stripe(true)
-                        .bordered(true),
-                ),
-            )
+            // The header and two rows; below that the page scrolls instead.
+            .min_h(px(102.))
+            .child(results_table::grid(&self.results_table, cx))
             .into_any_element()
     }
 }
 
+/// The line over the results: what the category is doing or did, its figures,
+/// and — appended by the caller — what can be done about it.
+fn status_strip(
+    glyph: impl IntoElement,
+    status: SharedString,
+    facts: impl IntoIterator<Item = SharedString>,
+    cx: &App,
+) -> Div {
+    h_flex()
+        .flex_shrink_0()
+        .flex_wrap()
+        .justify_between()
+        .gap(px(10.))
+        .child(
+            h_flex()
+                .flex_wrap()
+                .min_w_0()
+                .gap_x(px(14.))
+                .gap_y_1()
+                .text_size(dodo_ui::scaled(11.5))
+                .text_color(cx.theme().muted_foreground)
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child(glyph)
+                        .child(status),
+                )
+                .children(facts),
+        )
+}
+
+/// The box a warning, an error or a cleanup's report is said in, washed in
+/// `color`; none is the quiet tone.
+fn notice(color: Option<Hsla>, cx: &App) -> Div {
+    v_flex()
+        .flex_shrink_0()
+        .gap_1()
+        .px(px(10.))
+        .py(px(6.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(color.map_or(cx.theme().border, |color| color.opacity(0.25)))
+        .bg(color.map_or(cx.theme().secondary, |color| color.opacity(0.08)))
+        .text_size(dodo_ui::scaled(12.))
+}
+
 impl Render for CleanerView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let window_width = window.viewport_size().width;
+        self.results_table.update(cx, |table, cx| {
+            if table.delegate_mut().fit_window(window_width) {
+                table.refresh(cx);
+            }
+        });
         self.sync_results_table(cx);
         let category = self.state.selected_category();
 
@@ -1987,36 +1976,21 @@ impl Render for CleanerView {
                 this.child(
                     h_flex()
                         .size_full()
-                        .gap_4()
-                        .child(
-                            v_flex().w(px(240.)).h_full().gap_1().children(
-                                CleanerSection::ALL
-                                    .into_iter()
-                                    .flat_map(|section| self.render_section_group(section, cx)),
-                            ),
-                        )
+                        .items_stretch()
+                        .child(self.render_sidebar(cx))
                         .child(
                             v_flex()
                                 .flex_1()
                                 .min_w_0()
                                 .h_full()
-                                .gap_3()
+                                .pt(px(14.))
+                                .gap(px(12.))
                                 .child(self.render_storage_hero(cx))
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(Icon::new(category_icon(category)).size_4())
-                                        .child(
-                                            div()
-                                                .font_bold()
-                                                .child(t(Self::category_label(category), cx)),
-                                        ),
-                                )
                                 .when_some(self.ignore_store_error.as_ref(), |this, error| {
                                     this.child(
                                         div()
-                                            .text_sm()
+                                            .mx(px(14.))
+                                            .text_size(dodo_ui::scaled(12.))
                                             .text_color(cx.theme().danger)
                                             .child(t(error.message(), cx)),
                                     )

@@ -221,6 +221,7 @@ fn edge_to_edge(view: View) -> bool {
             | View::Database
             | View::Diagram
             | View::Mermaid
+            | View::Cleaner
     )
 }
 

@@ -180,9 +180,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
                 let word = if count == 1 { "warning" } else { "warnings" };
                 format!("{count} {word}").into()
             }
-        Text::SelectedSummary { count, size } => {
-                format!("{count} selected · {size}").into()
-            }
+        Text::Categories => "Categories".into(),
         Text::ScanWarningsSummary(count) => {
                 let word = if count == 1 { "location" } else { "locations" };
                 format!("{count} {word} could not be scanned").into()

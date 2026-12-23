@@ -26,6 +26,7 @@ dodo-i18n = { path = "../dodo-i18n", features = ["gpui"] }
 # `cleaner-ignored-items.json`. `src/paths.rs` here is the seam that resolves
 # the host; see its module doc.
 dodo-paths = { path = "../dodo-paths" }
+dodo-ui = { path = "../dodo-ui" }
 # Only `views::{cleaner_view, results_table, uninstall_review_dialog}` may name
 # these two. The other 90 files in this crate are gpui-free on purpose: the
 # scanners, the safety boundary and the state machine are all tested with no
