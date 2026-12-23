@@ -13,6 +13,8 @@ samples! {
     plain NoCollectionsHint;
     plain ImportCollection;
     plain NewCollection;
+    plain New;
+    plain TogglePanel;
     plain NewFolder;
     plain Rename;
     plain Duplicate;

@@ -53,6 +53,17 @@ impl HttpMethod {
         }
     }
 
+    /// The spelling where a method is a mark beside a name rather than a value:
+    /// one narrow column has to hold every one of them.
+    pub fn short(self) -> &'static str {
+        match self {
+            HttpMethod::Delete => "DEL",
+            HttpMethod::Options => "OPT",
+            HttpMethod::Connect => "CONN",
+            _ => self.as_str(),
+        }
+    }
+
     /// The method a token names, case-insensitively, or `None` for one this
     /// build has no variant for.
     ///
@@ -88,13 +99,13 @@ impl HttpMethod {
     /// change instead of clashing with it.
     ///
     /// The mapping follows the convention every HTTP client shares: read is
-    /// green, create is amber, update is blue, destroy is red, and the
+    /// green, create is the accent, update is amber, destroy is red, and the
     /// metadata methods stay quiet.
     pub fn color(self, cx: &App) -> Hsla {
         match self {
             HttpMethod::Get => cx.theme().success,
-            HttpMethod::Post => cx.theme().warning,
-            HttpMethod::Put | HttpMethod::Patch => cx.theme().info,
+            HttpMethod::Post => cx.theme().primary,
+            HttpMethod::Put | HttpMethod::Patch => cx.theme().warning,
             HttpMethod::Delete => cx.theme().danger,
             HttpMethod::Options | HttpMethod::Head | HttpMethod::Connect | HttpMethod::Trace => {
                 cx.theme().muted_foreground

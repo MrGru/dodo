@@ -21,7 +21,6 @@ samples! {
     plain RequestTabBody;
     plain RequestTabAuth;
     plain RequestTabScripts;
-    plain Add;
     plain AddParameter;
     plain AddHeader;
     plain NoActiveParams;

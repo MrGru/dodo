@@ -260,6 +260,7 @@ fn field_row(
                 Input::new(input)
                     .small()
                     .font_family(cx.theme().mono_font_family.clone())
+                    .text_size(dodo_ui::scaled(12.))
                     .w_full(),
             ),
         )

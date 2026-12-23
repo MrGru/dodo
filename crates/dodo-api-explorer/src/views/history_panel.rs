@@ -6,27 +6,29 @@
 
 use std::time::SystemTime;
 
+use dodo_ui::{faint, ghost_small, pane_header, pane_title, scaled, tag};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, div,
 };
 
 use crate::app_icon::AppIcon;
 use crate::components::empty_state::empty_state;
-use crate::components::status_tag::status_tag;
+use crate::components::status_tag::{method_pill, status_tag};
 use crate::i18n::{api_collections, api_response, shared, t};
 use crate::models::exchange::format_duration;
 use crate::state::history::HistoryEntry;
+use crate::state::ui::LeftPanel;
 use crate::views::explorer::ApiExplorer;
 
 impl ApiExplorer {
     pub(super) fn render_history_panel(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         v_flex()
             .size_full()
+            .bg(dodo_ui::surface(cx))
             .child(self.history_header(cx))
             .child(
                 div()
@@ -55,27 +57,18 @@ impl ApiExplorer {
 
     fn history_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let has_entries = !self.history.is_empty();
-        h_flex()
-            .items_center()
-            .justify_between()
-            .h(px(38.))
-            .px_3()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                div()
-                    .text_xs()
-                    .font_bold()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(t(api_collections::Text::History, cx)),
-            )
+        pane_header(cx)
+            .child(pane_title(t(api_collections::Text::History, cx)).flex_1())
+            .child(self.panel_switch(LeftPanel::Collections, cx))
             .when(has_entries, |this| {
                 this.child(
-                    Button::new("history-clear-all")
-                        .ghost()
-                        .xsmall()
-                        .label(t(api_collections::Text::HistoryClearAll, cx))
-                        .on_click(cx.listener(|this, _, _, cx| this.clear_history(cx))),
+                    ghost_small(
+                        "history-clear-all",
+                        t(api_collections::Text::HistoryClearAll, cx),
+                        false,
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.clear_history(cx))),
                 )
             })
     }
@@ -92,17 +85,10 @@ impl ApiExplorer {
         // Status badge, or a small "failed" tag when nothing came back.
         let status = match (entry.status, entry.status_class()) {
             (Some(code), Some(class)) => status_tag(code, "", class, cx).into_any_element(),
-            _ => Tag::custom(
-                cx.theme().danger.opacity(0.15),
-                cx.theme().danger,
-                cx.theme().danger.opacity(0.4),
-            )
-            .small()
-            .rounded(cx.theme().radius)
-            .child(
-                div()
-                    .font_bold()
-                    .child(t(api_response::Text::RequestFailed, cx)),
+            _ => tag(
+                t(api_response::Text::RequestFailed, cx),
+                Some(cx.theme().danger),
+                cx,
             )
             .into_any_element(),
         };
@@ -114,21 +100,14 @@ impl ApiExplorer {
             .px_3()
             .py_2()
             .border_b_1()
-            .border_color(cx.theme().border.opacity(0.5))
-            .hover(|this| this.bg(cx.theme().accent.opacity(0.4)))
+            .border_color(cx.theme().border)
+            .hover(|this| this.bg(cx.theme().list_hover))
             .child(
                 h_flex()
                     .w_full()
                     .items_center()
                     .gap_2()
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_xs()
-                            .font_bold()
-                            .text_color(method.color(cx))
-                            .child(method.as_str()),
-                    )
+                    .child(method_pill(method, cx))
                     .child(status)
                     .child(
                         div()
@@ -136,8 +115,8 @@ impl ApiExplorer {
                             .min_w_0()
                             .overflow_hidden()
                             .whitespace_nowrap()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
+                            .text_size(scaled(11.))
+                            .text_color(faint(cx))
                             .child(age_label(entry.at, cx)),
                     ),
             )
@@ -146,7 +125,8 @@ impl ApiExplorer {
                     .w_full()
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .text_sm()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_size(scaled(11.5))
                     .child(url),
             )
             .child(self.history_actions(entry, cx))
@@ -175,8 +155,9 @@ impl ApiExplorer {
                     div()
                         .flex_shrink_0()
                         .whitespace_nowrap()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_size(scaled(11.))
+                        .text_color(faint(cx))
                         .child(elapsed),
                 )
             })
@@ -192,14 +173,7 @@ impl ApiExplorer {
                 } else {
                     cx.theme().warning
                 };
-                this.child(
-                    div().flex_shrink_0().child(
-                        Tag::custom(tone.opacity(0.15), tone, tone.opacity(0.4))
-                            .small()
-                            .rounded(cx.theme().radius)
-                            .child(summary.badge()),
-                    ),
-                )
+                this.child(tag(summary.badge(), Some(tone), cx))
             })
             .child(div().flex_1().min_w_0())
             .child(

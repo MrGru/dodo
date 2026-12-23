@@ -25,6 +25,7 @@
 
 use std::path::PathBuf;
 
+use dodo_ui::{faint, scaled, table_header};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, Textarea};
@@ -63,12 +64,15 @@ const TYPE_COLUMN: Pixels = px(76.);
 /// nothing.
 const ACTIONS_COLUMN: Pixels = px(104.);
 
+/// Height of the column header, whichever of the two views is under it.
+const HEADER_HEIGHT: f32 = 28.;
+
 /// The wording that differs between the three tables.
 ///
 /// [`RowTable`] owns the behaviour and the cell placeholders; this owns the
 /// words around the table and the element-id prefix, both of which are drawing.
 struct Labels {
-    /// The "N active" line above the table, given the count.
+    /// The "N active" line below the table, given the count.
     summary: fn(usize) -> Str,
     /// The trailing "add another" row.
     add_row_label: Str,
@@ -124,10 +128,7 @@ pub fn key_value_table(
     let labels = labels(table);
     let bulk = tab.read(cx).request.is_bulk_edit(table);
     let rows = tab.read(cx).request.rows(table);
-    let active = rows
-        .iter()
-        .filter(|row| row.enabled && !row.key.read(cx).value().trim().is_empty())
-        .count();
+    let active = tab.read(cx).request.active_rows(table, cx);
     let incomplete = if typed {
         rows.iter().filter(|row| row.is_incomplete_file(cx)).count()
     } else {
@@ -137,14 +138,13 @@ pub fn key_value_table(
     let last = rows.len().saturating_sub(1);
 
     let body = if bulk {
-        bulk_pane(table, tab, cx).into_any_element()
+        bulk_pane(table, &labels, tab, cx).into_any_element()
     } else {
-        table_pane(table, &labels, typed, all_enabled, last, tab, cx).into_any_element()
+        table_pane(table, &labels, typed, all_enabled, last, active, tab, cx).into_any_element()
     };
 
     v_flex()
         .size_full()
-        .child(toolbar_row(table, &labels, bulk, active, tab, cx))
         // Stated above the rows rather than only inside them: a row whose file
         // was never chosen is skipped at send time, and a payload that silently
         // vanishes is the one failure a user cannot debug.
@@ -168,12 +168,14 @@ pub fn key_value_table(
 
 /// The Table view: the column header (with the toggle-all control) over the
 /// scrolling list of rows.
+#[allow(clippy::too_many_arguments)]
 fn table_pane(
     table: RowTable,
     labels: &Labels,
     typed: bool,
     all_enabled: bool,
     last: usize,
+    active: usize,
     tab: &Entity<RequestTabState>,
     cx: &App,
 ) -> impl IntoElement {
@@ -181,14 +183,7 @@ fn table_pane(
     v_flex()
         .flex_1()
         .min_h_0()
-        .child(column_header(
-            table,
-            labels.id_prefix,
-            typed,
-            all_enabled,
-            tab,
-            cx,
-        ))
+        .child(column_header(table, labels, typed, all_enabled, tab, cx))
         .child(
             div()
                 .id(SharedString::from(format!("{}-rows", labels.id_prefix)))
@@ -208,143 +203,78 @@ fn table_pane(
                     )
                     .into_any_element()
                 }))
-                .child(add_row(table, labels, tab, cx)),
+                .child(add_row(table, labels, active, tab, cx)),
         )
 }
 
-/// The Bulk Edit view: one multiline text area of `Key: Value` lines.
-fn bulk_pane(table: RowTable, tab: &Entity<RequestTabState>, cx: &App) -> impl IntoElement {
+/// The Bulk Edit view: one multiline text area of `Key: Value` lines, under the
+/// way back to the table.
+fn bulk_pane(
+    table: RowTable,
+    labels: &Labels,
+    tab: &Entity<RequestTabState>,
+    cx: &App,
+) -> impl IntoElement {
     let editor = tab.read(cx).request.bulk_editor(table).clone();
-    div().flex_1().min_h_0().p_2().child(
-        div()
-            .size_full()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
-            .child(
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .child(
+            table_header(cx)
+                .py_0()
+                .h(px(HEADER_HEIGHT))
+                .justify_end()
+                .child(mode_button(table, labels, true, tab, cx)),
+        )
+        .child(
+            div().flex_1().min_h_0().child(
                 Textarea::new(&editor)
+                    .appearance(false)
                     .font_family(cx.theme().mono_font_family.clone())
-                    .text_size(cx.theme().mono_font_size)
+                    .text_size(scaled(12.))
                     .size_full(),
             ),
-    )
-}
-
-/// The active-row count on the left; the Table / Bulk Edit switch and, in Table
-/// view, the "+ Add" button on the right.
-fn toolbar_row(
-    table: RowTable,
-    labels: &Labels,
-    bulk: bool,
-    active: usize,
-    tab: &Entity<RequestTabState>,
-    cx: &App,
-) -> impl IntoElement {
-    h_flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .px_3()
-        .py_2()
-        .child(
-            // The count reads off the rows, which are stale mid-bulk-edit, so it
-            // is shown only in Table view.
-            div()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .when(!bulk, |this| this.child(t((labels.summary)(active), cx))),
-        )
-        .child(
-            h_flex()
-                .items_center()
-                .gap_2()
-                .child(mode_switch(table, labels, bulk, tab, cx))
-                .when(!bulk, |this| {
-                    this.child(add_top_button(table, labels, tab, cx))
-                }),
         )
 }
 
-/// The Table / Bulk Edit segmented switch.
-fn mode_switch(
-    table: RowTable,
-    labels: &Labels,
-    bulk: bool,
-    tab: &Entity<RequestTabState>,
-    cx: &App,
-) -> impl IntoElement {
-    h_flex()
-        .items_center()
-        .gap_1()
-        .child(mode_button(
-            table,
-            labels,
-            "table",
-            api_explorer::Text::EditModeTable.into(),
-            !bulk,
-            false,
-            tab,
-            cx,
-        ))
-        .child(mode_button(
-            table,
-            labels,
-            "bulk",
-            api_explorer::Text::EditModeBulk.into(),
-            bulk,
-            true,
-            tab,
-            cx,
-        ))
-}
-
-/// One button of the mode switch. `bulk` is the mode it selects.
-#[allow(clippy::too_many_arguments)]
+/// The switch between the two views, named for the one it leads to.
 fn mode_button(
     table: RowTable,
     labels: &Labels,
-    suffix: &'static str,
-    label: Str,
-    selected: bool,
     bulk: bool,
     tab: &Entity<RequestTabState>,
     cx: &App,
 ) -> impl IntoElement {
     let tab = tab.clone();
-    Button::new(format!("{}-mode-{suffix}", labels.id_prefix))
+    let label = if bulk {
+        api_explorer::Text::EditModeTable
+    } else {
+        api_explorer::Text::EditModeBulk
+    };
+    Button::new(format!("{}-mode", labels.id_prefix))
         .ghost()
         .xsmall()
-        .selected(selected)
-        .label(t(label, cx))
+        .text_color(faint(cx))
+        .child(div().text_size(scaled(10.5)).child(t(label, cx)))
         .on_click(move |_, window, cx| {
             tab.update(cx, |state, cx| {
-                state.request.set_edit_mode(table, bulk, window, cx);
+                state.request.set_edit_mode(table, !bulk, window, cx);
                 cx.notify();
             });
         })
 }
 
-/// The "+ Add" button in the toolbar.
-fn add_top_button(
-    table: RowTable,
-    labels: &Labels,
-    tab: &Entity<RequestTabState>,
-    cx: &App,
-) -> impl IntoElement {
-    let tab = tab.clone();
-    Button::new(format!("{}-add-top", labels.id_prefix))
-        .ghost()
-        .xsmall()
-        .icon(AppIcon::Plus)
-        .label(t(api_explorer::Text::Add, cx))
-        .on_click(move |_, window, cx| {
-            tab.update(cx, |state, cx| {
-                state.request.add_row(table, window, cx);
-                state.request.dirty = true;
-                cx.notify();
-            });
-        })
+/// The key and description columns' cell. The three text columns share the
+/// leftover width as the design does: a name, then a value half as wide again.
+fn text_column(share: f32) -> gpui_kit::Div {
+    div()
+        .min_w_0()
+        .flex_grow(share)
+        .flex_shrink(1.)
+        .flex_basis(px(0.))
 }
+const KEY_SHARE: f32 = 1.;
+const DESCRIPTION_SHARE: f32 = 1.4;
 
 /// The VALUE column's cell, sized for the table it is in.
 ///
@@ -356,34 +286,25 @@ fn add_top_button(
 /// header cell and the row cell alike, so the two cannot drift out of
 /// alignment.
 fn value_column(typed: bool) -> gpui_kit::Div {
-    let cell = div().min_w_0();
-    if typed {
-        cell.flex_grow(2.).flex_shrink(1.).flex_basis(px(0.))
-    } else {
-        cell.flex_1()
-    }
+    text_column(if typed { 2. } else { 1.5 })
 }
 
 /// The `KEY` / `VALUE` / `DESCRIPTION` rule, led by the toggle-all checkbox that
 /// enables or disables every row at once.
 fn column_header(
     table: RowTable,
-    prefix: &'static str,
+    labels: &Labels,
     typed: bool,
     all_enabled: bool,
     tab: &Entity<RequestTabState>,
     cx: &App,
 ) -> impl IntoElement {
+    let prefix = labels.id_prefix;
+    let switch = mode_button(table, labels, false, tab, cx);
     let tab = tab.clone();
-    h_flex()
-        .items_center()
-        .px_3()
-        .py_1p5()
-        .gap_2()
-        .border_b_1()
-        .border_color(cx.theme().border)
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
+    table_header(cx)
+        .py_0()
+        .h(px(HEADER_HEIGHT))
         // Aligns with, and toggles, the checkbox column of the rows below.
         .child(
             div().w(ENABLE_COLUMN).flex_shrink_0().child(
@@ -400,12 +321,7 @@ fn column_header(
                     }),
             ),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(t(api_variables::Text::ColumnKey, cx)),
-        )
+        .child(text_column(KEY_SHARE).child(t(api_variables::Text::ColumnKey, cx)))
         .when(typed, |this| {
             this.child(
                 div()
@@ -416,12 +332,17 @@ fn column_header(
         })
         .child(value_column(typed).child(t(api_variables::Text::ColumnValue, cx)))
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
+            text_column(DESCRIPTION_SHARE)
+                .truncate()
                 .child(t(api_explorer::Text::ColumnDescription, cx)),
         )
-        .child(div().w(ACTIONS_COLUMN).flex_shrink_0())
+        .child(
+            h_flex()
+                .w(ACTIONS_COLUMN)
+                .flex_shrink_0()
+                .justify_end()
+                .child(switch),
+        )
 }
 
 /// Drawing one row needs the whole context it sits in: which table, its words,
@@ -442,13 +363,23 @@ fn render_row(
     let prefix = labels.id_prefix;
     let enable_tab = tab.clone();
 
+    let group = SharedString::from(format!("{prefix}-row-{id}"));
+    let field = |state| {
+        Input::new(state)
+            .appearance(false)
+            .small()
+            .px_0()
+            .text_size(scaled(11.5))
+    };
+    let mono = cx.theme().mono_font_family.clone();
+
     h_flex()
-        .items_center()
+        .group(group.clone())
         .px_3()
-        .py_1()
+        .py(px(1.))
         .gap_2()
         .border_b_1()
-        .border_color(cx.theme().border.opacity(0.5))
+        .border_color(cx.theme().border)
         .child(
             div().w(ENABLE_COLUMN).flex_shrink_0().child(
                 Checkbox::new(format!("{prefix}-enabled-{id}"))
@@ -465,12 +396,7 @@ fn render_row(
         )
         // Placeholders live on the `InputState` the row owns, set when the row
         // is created; see `RequestState::sync_placeholders`.
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(Input::new(&row.key).appearance(false).small()),
-        )
+        .child(text_column(KEY_SHARE).child(field(&row.key).font_family(mono.clone())))
         .when(typed, |this| {
             this.child(
                 div()
@@ -485,18 +411,25 @@ fn render_row(
                     this.child(file_cell(table, prefix, row, tab, cx))
                 })
                 .when(!(typed && row.kind == FieldKind::File), |this| {
-                    this.child(Input::new(&row.value).appearance(false).small())
+                    this.child(
+                        field(&row.value)
+                            .font_family(mono)
+                            .text_color(cx.theme().muted_foreground),
+                    )
                 }),
         )
         // The description is a note, not payload: it is kept with the row
         // through duplicate and reorder and never sent. See `KeyValueRow`.
+        .child(text_column(DESCRIPTION_SHARE).child(field(&row.description).text_color(faint(cx))))
+        // Faded out rather than left out until the row is under the pointer, so
+        // nothing moves and they stay reachable without one.
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .child(Input::new(&row.description).appearance(false).small()),
+                .flex_shrink_0()
+                .opacity(0.)
+                .group_hover(group, |this| this.opacity(1.))
+                .child(row_actions(table, prefix, id, is_first, is_last, tab, cx)),
         )
-        .child(row_actions(table, prefix, id, is_first, is_last, tab, cx))
 }
 
 /// The Text / File switch for one row of a typed table.
@@ -537,11 +470,13 @@ fn type_picker(
             Button::new(format!("{prefix}-kind-trigger-{id}"))
                 .ghost()
                 .xsmall()
+                .px_0()
+                .text_color(cx.theme().muted_foreground)
                 .child(
                     h_flex()
                         .items_center()
                         .gap_1()
-                        .text_xs()
+                        .text_size(scaled(11.5))
                         .child(t(current.label(), cx))
                         .child(Icon::new(AppIcon::ChevronDown).size(px(10.))),
                 ),
@@ -741,26 +676,39 @@ fn row_actions(
         )
 }
 
-/// The trailing "+ Add parameter" row.
+/// The trailing "+ Add parameter" row, and how many rows are in force.
 fn add_row(
     table: RowTable,
     labels: &Labels,
+    active: usize,
     tab: &Entity<RequestTabState>,
     cx: &App,
 ) -> impl IntoElement {
     let tab = tab.clone();
-    h_flex().px_3().py_1p5().child(
-        Button::new(format!("{}-add-row", labels.id_prefix))
-            .ghost()
-            .xsmall()
-            .icon(AppIcon::Plus)
-            .label(t(labels.add_row_label.clone(), cx))
-            .on_click(move |_, window, cx| {
-                tab.update(cx, |state, cx| {
-                    state.request.add_row(table, window, cx);
-                    state.request.dirty = true;
-                    cx.notify();
-                });
-            }),
-    )
+    h_flex()
+        .justify_between()
+        .px_3()
+        .py_1p5()
+        .text_size(scaled(11.))
+        .text_color(faint(cx))
+        .child(
+            Button::new(format!("{}-add-row", labels.id_prefix))
+                .ghost()
+                .xsmall()
+                .text_color(faint(cx))
+                .icon(AppIcon::Plus)
+                .child(
+                    div()
+                        .text_size(scaled(11.))
+                        .child(t(labels.add_row_label.clone(), cx)),
+                )
+                .on_click(move |_, window, cx| {
+                    tab.update(cx, |state, cx| {
+                        state.request.add_row(table, window, cx);
+                        state.request.dirty = true;
+                        cx.notify();
+                    });
+                }),
+        )
+        .child(t((labels.summary)(active), cx))
 }

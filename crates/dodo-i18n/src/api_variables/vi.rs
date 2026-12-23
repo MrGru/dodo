@@ -6,8 +6,8 @@ use super::Text;
 
 pub(crate) fn text(text: Text) -> Cow<'static, str> {
     match text {
-        Text::ColumnKey => "KHOÁ".into(),
-        Text::ColumnValue => "GIÁ TRỊ".into(),
+        Text::ColumnKey => "Khoá".into(),
+        Text::ColumnValue => "Giá trị".into(),
         Text::DeleteRow => "Xoá dòng".into(),
         Text::NamePlaceholder => "Tên".into(),
         Text::NoEnvironment => "Không dùng môi trường".into(),

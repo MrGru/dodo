@@ -11,17 +11,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
-use gpui_kit::component::{ActiveTheme as _, Selectable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString, Styled as _, Window,
     div, px,
 };
 
-use crate::app_icon::AppIcon;
 use crate::i18n::{Language, LanguageExt, Str, api_collections, api_explorer, api_variables, t};
 use crate::models::collection::{CollectionTree, NodeId};
 use crate::models::exchange::format_duration;
@@ -1137,55 +1135,6 @@ impl ApiExplorer {
         }
     }
 
-    /// The far-left rail, always visible: it selects which panel the left
-    /// column shows (Collections or History) and collapses it. Clicking the
-    /// panel that is already showing collapses the column; clicking the other
-    /// switches to it and expands.
-    fn left_rail(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let collapsed = self.ui.panel_collapsed;
-        let active = self.ui.left_panel;
-
-        let rail_button = |panel: LeftPanel, icon: AppIcon, tooltip: Str, id: &'static str| {
-            let selected = !collapsed && active == panel;
-            Button::new(id)
-                .ghost()
-                .selected(selected)
-                .icon(icon)
-                .tooltip(t(tooltip, cx))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.ui.left_panel == panel && !this.ui.panel_collapsed {
-                        this.ui.panel_collapsed = true;
-                    } else {
-                        this.ui.left_panel = panel;
-                        this.ui.panel_collapsed = false;
-                    }
-                    cx.notify();
-                }))
-        };
-
-        v_flex()
-            .h_full()
-            .w(px(44.))
-            .py_2()
-            .gap_1()
-            .items_center()
-            .border_r_1()
-            .border_color(cx.theme().border)
-            .child(rail_button(
-                LeftPanel::Collections,
-                AppIcon::Folder,
-                api_collections::Text::Collections.into(),
-                "rail-collections",
-            ))
-            .child(rail_button(
-                LeftPanel::History,
-                AppIcon::Clock,
-                api_collections::Text::History.into(),
-                "rail-history",
-            ))
-            .into_any_element()
-    }
-
     /// The left column's body: the selected panel.
     fn left_panel(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         match self.ui.left_panel {
@@ -1203,7 +1152,10 @@ impl ApiExplorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let side_by_side = side_by_side(window.viewport_size().width, !self.ui.panel_collapsed);
+        let side_by_side = {
+            let width = window.viewport_size().width;
+            side_by_side(width, self.ui.panel_shown(width))
+        };
         let bar = self.active_tab().cloned().map(|tab| {
             (
                 self.request_bar(&tab, window, cx),
@@ -1256,7 +1208,7 @@ impl ApiExplorer {
         v_flex()
             .size_full()
             .min_w_0()
-            .child(self.render_tab_strip(cx))
+            .child(self.render_tab_strip(window, cx))
             .children(bar)
             .children(preview.flatten())
             .child(
@@ -1288,38 +1240,26 @@ impl Render for ApiExplorer {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_send_action))
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
+            // Edge to edge: the panel, the request and the response meet at
+            // hairlines, on the grounds `dodo_ui` names.
+            .bg(cx.theme().background)
             .overflow_hidden()
-            .child(
-                h_flex()
-                    .size_full()
-                    // The rail is always present; only the panel beside it
-                    // collapses. A collapsed panel is dropped from the resizable
-                    // group entirely — a hidden panel would still take part in
-                    // the drag arithmetic.
-                    .child(self.left_rail(cx))
-                    .child(if self.ui.panel_collapsed {
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .child(right)
-                            .into_any_element()
-                    } else {
-                        h_resizable("api-explorer-split")
-                            .with_state(&self.ui.outer_split)
-                            .child(
-                                resizable_panel()
-                                    .size(COLLECTIONS_WIDTH)
-                                    .size_range(px(150.)..px(460.))
-                                    .child(panel),
-                            )
-                            .child(resizable_panel().child(right))
-                            .into_any_element()
-                    }),
-            )
+            // A collapsed panel is dropped from the resizable group entirely —
+            // a hidden panel would still take part in the drag arithmetic.
+            .child(if !self.ui.panel_shown(window.viewport_size().width) {
+                right
+            } else {
+                h_resizable("api-explorer-split")
+                    .with_state(&self.ui.outer_split)
+                    .child(
+                        resizable_panel()
+                            .size(COLLECTIONS_WIDTH)
+                            .size_range(px(150.)..px(460.))
+                            .child(panel),
+                    )
+                    .child(resizable_panel().child(right))
+                    .into_any_element()
+            })
     }
 }
 

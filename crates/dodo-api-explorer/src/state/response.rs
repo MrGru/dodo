@@ -158,6 +158,13 @@ impl ResponseState {
         self.json_tree.as_mut()
     }
 
+    /// Whether the body pane is drawing the tree rather than text. False in
+    /// Tree mode too when the body turned out to have no tree to draw.
+    pub fn shows_tree(&self) -> bool {
+        self.body_view == BodyView::Tree
+            && self.json_tree.as_ref().is_some_and(JsonTree::is_expandable)
+    }
+
     pub fn is_in_flight(&self) -> bool {
         matches!(self.outcome, Outcome::InFlight)
     }

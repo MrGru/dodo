@@ -20,6 +20,10 @@ pub enum Text {
     // API Explorer — collections panel (phase 3).
     ImportCollection,
     NewCollection,
+    /// The caption on the button that makes a collection, after its plus sign.
+    New,
+    /// The button that hides the side panel, and brings it back.
+    TogglePanel,
     NewFolder,
     Rename,
     Duplicate,

@@ -7,20 +7,23 @@
 //! reveals matches; rename is an inline bar rather than a per-row popover so it
 //! works the same for every node.
 
+use dodo_ui::{faint, ghost_small, pane_header, pane_title, scaled, search_field};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px, transparent_black,
 };
 
 use crate::app_icon::AppIcon;
 use crate::components::empty_state::empty_state;
+use crate::components::status_tag::method_pill;
 use crate::i18n::{Str, api_collections, shared, t};
 use crate::models::collection::{Node, NodeId, NodeKind};
+use crate::state::ui::LeftPanel;
 use crate::views::explorer::ApiExplorer;
 
 impl ApiExplorer {
@@ -30,8 +33,14 @@ impl ApiExplorer {
 
         v_flex()
             .size_full()
+            .bg(dodo_ui::surface(cx))
             .child(self.collections_header(cx))
-            .child(self.collections_search(cx))
+            .child(
+                div()
+                    .w_full()
+                    .p_2()
+                    .child(search_field(&self.search_input, cx).w_full()),
+            )
             .when_some(error, |this, error| {
                 this.child(
                     div()
@@ -68,56 +77,53 @@ impl ApiExplorer {
             .into_any_element()
     }
 
-    /// The caption and the import / new-collection actions.
+    /// The caption, the way to History, and the import / new-collection
+    /// actions.
     fn collections_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .items_center()
-            .justify_between()
-            .h(px(38.))
-            .px_3()
-            .border_b_1()
-            .border_color(cx.theme().border)
+        pane_header(cx)
+            .child(pane_title(t(api_collections::Text::Collections, cx)).flex_1())
+            .child(self.panel_switch(LeftPanel::History, cx))
             .child(
-                div()
-                    .text_xs()
-                    .font_bold()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(t(api_collections::Text::Collections, cx)),
+                Button::new("import-collection")
+                    .ghost()
+                    .xsmall()
+                    .icon(AppIcon::Import)
+                    .text_color(faint(cx))
+                    .tooltip(t(api_collections::Text::ImportCollection, cx))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.import_collections(cx);
+                    })),
             )
             .child(
-                h_flex()
-                    .gap_0p5()
-                    .child(
-                        Button::new("import-collection")
-                            .ghost()
-                            .xsmall()
-                            .icon(AppIcon::Import)
-                            .tooltip(t(api_collections::Text::ImportCollection, cx))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.import_collections(cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("new-collection")
-                            .ghost()
-                            .xsmall()
-                            .icon(AppIcon::Plus)
-                            .tooltip(t(api_collections::Text::NewCollection, cx))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.create_collection(window, cx);
-                            })),
-                    ),
+                ghost_small(
+                    "new-collection",
+                    SharedString::from(format!("+ {}", t(api_collections::Text::New, cx))),
+                    false,
+                    cx,
+                )
+                .tooltip(t(api_collections::Text::NewCollection, cx))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.create_collection(window, cx);
+                })),
             )
     }
 
-    fn collections_search(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .w_full()
-            .px_2()
-            .py_1p5()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(Input::new(&self.search_input).small().cleanable(true))
+    /// The header button that shows the other panel in this one's place.
+    pub(super) fn panel_switch(&self, to: LeftPanel, cx: &mut Context<Self>) -> impl IntoElement {
+        let (icon, tooltip) = match to {
+            LeftPanel::Collections => (AppIcon::Folder, api_collections::Text::Collections),
+            LeftPanel::History => (AppIcon::Clock, api_collections::Text::History),
+        };
+        Button::new("switch-panel")
+            .ghost()
+            .xsmall()
+            .icon(icon)
+            .text_color(faint(cx))
+            .tooltip(t(tooltip, cx))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.ui.left_panel = to;
+                cx.notify();
+            }))
     }
 
     /// The inline rename bar, shown at the top of the tree while a node is being
@@ -164,12 +170,21 @@ impl ApiExplorer {
         // Collected eagerly: each row is built with `&mut cx`, so the rows
         // cannot be a lazy iterator that keeps `cx` borrowed.
         let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
+        let open = self
+            .active_tab()
+            .and_then(|tab| tab.read(cx).request.origin_node);
         for node in self.collections.tree().roots() {
-            if let Some(element) = self.render_node(node, 0, query, cx) {
+            if let Some(element) = self.render_node(node, 0, query, open, cx) {
                 rows.push(element);
             }
         }
-        v_flex().w_full().py_1().children(rows).into_any_element()
+        v_flex()
+            .w_full()
+            .px_2()
+            .pb_2()
+            .gap(px(2.))
+            .children(rows)
+            .into_any_element()
     }
 
     /// One node and, when it is an expanded container, its children. Returns
@@ -180,6 +195,7 @@ impl ApiExplorer {
         node: &Node,
         depth: usize,
         query: &str,
+        open: Option<NodeId>,
         cx: &mut Context<Self>,
     ) -> Option<gpui_kit::AnyElement> {
         let filtering = !query.is_empty();
@@ -192,13 +208,13 @@ impl ApiExplorer {
         // A search reveals matches by forcing every surviving container open.
         let expanded = node.expanded || filtering;
 
-        let mut column = v_flex().w_full();
-        column = column.child(self.node_row(node, depth, expanded, cx));
+        let mut column = v_flex().w_full().gap(px(2.));
+        column = column.child(self.node_row(node, depth, expanded, open == Some(id), cx));
 
         if is_container && expanded {
             let mut children: Vec<gpui_kit::AnyElement> = Vec::new();
             for child in &node.children {
-                if let Some(element) = self.render_node(child, depth + 1, query, cx) {
+                if let Some(element) = self.render_node(child, depth + 1, query, open, cx) {
                     children.push(element);
                 }
             }
@@ -209,82 +225,79 @@ impl ApiExplorer {
         Some(column.id(("node-subtree", id as usize)).into_any_element())
     }
 
-    /// The single row for a node: the disclosure chevron, a folder icon where
-    /// applicable, the name (clickable — a request opens, a container toggles),
-    /// and the actions menu.
+    /// The single row for a node. A collection is a quiet heading and a folder
+    /// a quieter row — both a chevron and a name that open and close them — and
+    /// a request its method and name, tinted while its tab is in front.
     fn node_row(
         &self,
         node: &Node,
         depth: usize,
         expanded: bool,
+        in_front: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let id = node.id;
         let is_container = node.is_container();
-        let icon = node_icon(node, expanded);
+        let heading = matches!(node.kind, NodeKind::Collection);
         let method = node.snapshot().map(|snapshot| snapshot.method);
-        let name = node.name.clone();
-        let indent = px(8. + depth as f32 * 14.);
+        // Requests start under their collection's heading, not under its name;
+        // only a folder's own contents step in.
+        let indent = px(8. + depth.saturating_sub(1) as f32 * 12.);
+        let name = SharedString::from(node.name.clone());
+        let group = SharedString::from(format!("node-{id}"));
 
         h_flex()
             .id(("node-row", id as usize))
+            .group(group.clone())
             .w_full()
-            .items_center()
-            .gap_1()
-            .pl(indent)
-            .pr_1()
-            .py(px(3.))
-            .text_sm()
-            .hover(|this| this.bg(cx.theme().accent.opacity(0.5)))
-            .child(if is_container {
-                Button::new(("node-toggle", id as usize))
-                    .ghost()
-                    .xsmall()
-                    .icon(if expanded {
-                        AppIcon::ChevronDown
-                    } else {
-                        AppIcon::ChevronRight
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_node(id, !expanded, cx);
-                    }))
-                    .into_any_element()
-            } else {
-                // Requests line up with a container's chevron column.
-                div().w(px(20.)).flex_shrink_0().into_any_element()
-            })
-            .when_some(icon, |this, icon| {
-                this.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(Icon::new(icon).size(px(14.))),
-                )
-            })
-            .when_some(method, |this, method| {
-                this.child(
-                    div()
-                        .w(px(56.))
-                        .flex_shrink_0()
-                        .text_xs()
-                        .font_bold()
-                        .text_color(method.color(cx))
-                        .child(method.as_str()),
-                )
+            .rounded(px(7.))
+            .when(heading, |this| this.mt_1())
+            .when(in_front, |this| this.bg(cx.theme().list_active))
+            .when(!in_front, |this| {
+                this.hover(|this| this.bg(cx.theme().list_hover))
             })
             .child(
-                div()
-                    .id(("node-name", id as usize))
+                Button::new(("node-name", id as usize))
+                    .ghost()
+                    .accessibility_label(name.clone())
                     .flex_1()
                     .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .cursor_pointer()
-                    .when(
-                        depth == 0 && matches!(node.kind, NodeKind::Collection),
-                        |this| this.font_bold(),
+                    .h(px(if heading { 28. } else { 30. }))
+                    .p_0()
+                    .pl(indent)
+                    // The row draws the hover and the selection, menu included.
+                    .bg(transparent_black())
+                    .text_color(if in_front {
+                        cx.theme().foreground
+                    } else if heading {
+                        faint(cx)
+                    } else {
+                        cx.theme().muted_foreground
+                    })
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(if is_container { 4. } else { 8. }))
+                            .text_size(scaled(if heading { 10.5 } else { 12. }))
+                            .when(heading, |this| this.font_semibold())
+                            .when(is_container, |this| {
+                                this.child(
+                                    Icon::new(if expanded {
+                                        AppIcon::ChevronDown
+                                    } else {
+                                        AppIcon::ChevronRight
+                                    })
+                                    .size(px(11.))
+                                    .flex_shrink_0(),
+                                )
+                            })
+                            .when_some(node_icon(node, expanded), |this, icon| {
+                                this.child(Icon::new(icon).size(px(13.)).flex_shrink_0())
+                            })
+                            .when_some(method, |this, method| this.child(method_pill(method, cx)))
+                            .child(div().flex_1().min_w_0().truncate().child(name)),
                     )
-                    .child(name)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if is_container {
                             this.toggle_node(id, !expanded, cx);
@@ -293,7 +306,16 @@ impl ApiExplorer {
                         }
                     })),
             )
-            .child(self.node_actions(node, cx))
+            .child(
+                // Faded out rather than left out, so the name never reflows and
+                // the menu stays reachable without a pointer.
+                div()
+                    .flex_shrink_0()
+                    .when(self.node_menu_open != Some(id), |this| {
+                        this.opacity(0.).group_hover(group, |this| this.opacity(1.))
+                    })
+                    .child(self.node_actions(node, cx)),
+            )
     }
 
     /// The per-row actions menu.

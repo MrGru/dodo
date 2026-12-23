@@ -7,7 +7,7 @@
 //! row of its own because a sixth control would squeeze the URL at a narrow
 //! window; that is now handled by the bezel's minimum width and the picker
 //! truncating its label first (see `request_bar`), so the URL keeps a usable
-//! stretch and the picker gives way to its globe icon.
+//! stretch and the picker gives way to its dot.
 //!
 //! The preview keeps a slim row of its own directly beneath, drawn only when
 //! the URL holds a reference — it is about the URL directly above it, and it
@@ -29,10 +29,13 @@
 //! tooltip naming the scope each value came from. It appears only when there is
 //! something to preview, so a request with no variables pays nothing.
 
+use dodo_ui::{faint, scaled};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -63,8 +66,8 @@ impl ApiExplorer {
                 .w_full()
                 .min_w_0()
                 .items_center()
-                .px_3()
-                .py_1()
+                .px(px(14.))
+                .py(px(5.))
                 .border_b_1()
                 .border_color(cx.theme().border)
                 .child(preview)
@@ -140,26 +143,38 @@ impl ApiExplorer {
             .trigger(
                 // Sized to the request row: the bezel beside it is 34px.
                 Button::new("environment-trigger")
-                    .outline()
+                    .small()
                     .h(px(34.))
+                    .px(px(10.))
                     .min_w_0()
                     .max_w(PICKER_MAX_W)
+                    .bg(cx.theme().secondary)
+                    .border_color(cx.theme().border)
+                    .text_color(cx.theme().muted_foreground)
                     .tooltip(t(api_variables::Text::SelectEnvironment, cx))
                     .child(
                         h_flex()
                             .min_w_0()
-                            .items_center()
-                            .gap_1()
+                            .gap(px(6.))
+                            .text_size(scaled(11.5))
+                            .font_medium()
                             .child(
-                                Icon::new(AppIcon::Globe)
-                                    .size(px(12.))
+                                // Filled while an environment is in force, a
+                                // ring while none is.
+                                div()
+                                    .size(px(8.))
                                     .flex_shrink_0()
-                                    .text_color(cx.theme().muted_foreground),
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(cx.theme().muted_foreground)
+                                    .when(active.is_some(), |this| {
+                                        this.bg(cx.theme().muted_foreground)
+                                    }),
                             )
-                            .child(div().min_w_0().truncate().text_sm().child(label))
+                            .child(div().min_w_0().truncate().child(label))
                             .child(
-                                Icon::new(AppIcon::ChevronDown)
-                                    .size(px(10.))
+                                Icon::new(IconName::ChevronsUpDown)
+                                    .size(px(12.))
                                     .flex_shrink_0(),
                             ),
                     ),
@@ -295,13 +310,13 @@ impl ApiExplorer {
                 .flex_1()
                 .min_w_0()
                 .items_center()
-                .gap_1()
-                .text_xs()
+                .gap(px(6.))
+                .text_size(scaled(11.))
                 .text_color(colour)
                 .child(
                     div()
                         .flex_shrink_0()
-                        .text_color(cx.theme().muted_foreground)
+                        .text_color(faint(cx))
                         .child(t(api_variables::Text::ResolvedUrlLabel, cx)),
                 )
                 .child(

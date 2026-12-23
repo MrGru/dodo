@@ -7,12 +7,8 @@
 use gpui_kit::component::resizable::ResizableState;
 use gpui_kit::{AppContext as _, Context, Entity, Pixels, px};
 
-/// Default width of the Collections panel.
-///
-/// Narrower than the reference's, because dodo's window opens at 900px wide and
-/// the request bar has to stay usable in it. The panel is resizable and
-/// collapsible, so the reference's proportions are one drag away.
-pub const COLLECTIONS_WIDTH: Pixels = px(185.);
+/// Default width of the Collections panel. It is resizable and collapsible.
+pub const COLLECTIONS_WIDTH: Pixels = px(224.);
 
 /// Default height of the response viewer below the request editor.
 ///
@@ -36,11 +32,15 @@ pub const COLUMN_MIN_WIDTH: Pixels = px(280.);
 /// rather than stacked: two columns of a usable width each.
 const SIDE_BY_SIDE_MIN_WIDTH: f32 = 680.;
 
-/// What the window spends on everything left of the split: dodo's expanded rail
-/// and pane chrome (188 + 32 in `src/layout.rs`) plus this tool's own 44px
-/// panel rail. An estimate on the generous side, so a borderline window stacks
-/// rather than squeezing two columns.
-const CHROME_WIDTH: f32 = 188. + 32. + 44.;
+/// What the window spends left of this tool: dodo's rail, expanded (188 in
+/// `src/layout.rs`). An estimate on the generous side, so a borderline window
+/// stacks rather than squeezing two columns.
+const RAIL_WIDTH: f32 = 188.;
+
+/// The narrowest window that opens with the left panel showing. Below it the
+/// panel would leave the request row less than its method, URL, environment and
+/// Send need.
+const PANEL_MIN_VIEWPORT: Pixels = px(760.);
 
 /// Whether request and response sit side by side (the redesign's layout) or
 /// stacked (the layout a narrow window still has room for).
@@ -54,11 +54,11 @@ pub fn side_by_side(viewport_width: Pixels, panel_shown: bool) -> bool {
     } else {
         0.
     };
-    f32::from(viewport_width) - CHROME_WIDTH - panel >= SIDE_BY_SIDE_MIN_WIDTH
+    f32::from(viewport_width) - RAIL_WIDTH - panel >= SIDE_BY_SIDE_MIN_WIDTH
 }
 
-/// Which view the left panel is showing. Selected from the far-left rail; the
-/// panel body swaps between the Collections tree and the request History.
+/// Which view the left panel is showing: the Collections tree or the request
+/// History. Each one's header holds the button to the other.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum LeftPanel {
     #[default]
@@ -78,8 +78,10 @@ pub struct UiState {
     pub columns_split: Entity<ResizableState>,
     /// Which view the left panel shows.
     pub left_panel: LeftPanel,
-    /// Whether the left panel is collapsed to just its rail.
-    pub panel_collapsed: bool,
+    /// Whether the user wants the left panel, once the button at the start of
+    /// the request tab strip has said so. Until then see
+    /// [`UiState::panel_shown`].
+    pub panel: Option<bool>,
     /// Index into the open tabs. Kept valid by [`UiState::clamp_active`].
     pub active_tab: usize,
 }
@@ -91,9 +93,15 @@ impl UiState {
             inner_split: cx.new(|_| ResizableState::default()),
             columns_split: cx.new(|_| ResizableState::default()),
             left_panel: LeftPanel::default(),
-            panel_collapsed: false,
+            panel: None,
             active_tab: 0,
         }
+    }
+
+    /// Whether the left panel is on screen: as the user last asked, or, with
+    /// nothing asked, wherever it leaves the request row room to be used.
+    pub fn panel_shown(&self, viewport_width: Pixels) -> bool {
+        panel_shown(self.panel, viewport_width)
     }
 
     /// Keeps the active index inside the open tabs after one is closed.
@@ -110,9 +118,13 @@ impl UiState {
     }
 }
 
+fn panel_shown(asked: Option<bool>, viewport_width: Pixels) -> bool {
+    asked.unwrap_or(viewport_width >= PANEL_MIN_VIEWPORT)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::side_by_side;
+    use super::{panel_shown, side_by_side};
     use gpui_kit::px;
 
     #[test]
@@ -131,6 +143,14 @@ mod tests {
     fn collapsing_the_panel_can_buy_the_second_column() {
         assert!(!side_by_side(px(1000.), true));
         assert!(side_by_side(px(1000.), false));
+    }
+
+    #[test]
+    fn the_panel_gives_way_in_a_narrow_window_unless_asked_for() {
+        assert!(panel_shown(None, px(900.)));
+        assert!(!panel_shown(None, px(604.)));
+        assert!(panel_shown(Some(true), px(604.)));
+        assert!(!panel_shown(Some(false), px(900.)));
     }
 
     /// `UiState` itself needs a `Context` to build, so the index arithmetic is

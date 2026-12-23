@@ -6,8 +6,8 @@ use super::Text;
 
 pub(crate) fn text(text: Text) -> Cow<'static, str> {
     match text {
-        Text::ColumnKey => "KEY".into(),
-        Text::ColumnValue => "VALUE".into(),
+        Text::ColumnKey => "Key".into(),
+        Text::ColumnValue => "Value".into(),
         Text::DeleteRow => "Delete row".into(),
         Text::NamePlaceholder => "Name".into(),
         Text::NoEnvironment => "No environment".into(),

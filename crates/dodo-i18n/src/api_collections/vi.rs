@@ -11,6 +11,8 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::NoCollectionsHint => "Các yêu cầu đã lưu sẽ được nhóm ở đây.".into(),
         Text::ImportCollection => "Nhập bộ sưu tập".into(),
         Text::NewCollection => "Bộ sưu tập mới".into(),
+        Text::New => "Mới".into(),
+        Text::TogglePanel => "Hiện hoặc ẩn bảng bên".into(),
         Text::NewFolder => "Thư mục mới".into(),
         Text::Rename => "Đổi tên".into(),
         Text::Duplicate => "Nhân đôi".into(),

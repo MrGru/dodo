@@ -580,6 +580,14 @@ impl RequestState {
         }
     }
 
+    /// How many of the table's rows will be sent: switched on, with a name.
+    pub fn active_rows(&self, table: RowTable, cx: &gpui_kit::App) -> usize {
+        self.rows(table)
+            .iter()
+            .filter(|row| row.enabled && !row.key.read(cx).value().trim().is_empty())
+            .count()
+    }
+
     /// Whether every row of a table is enabled — the checked state of the
     /// toggle-all control. An empty table reads as not-all-on.
     pub fn all_rows_enabled(&self, table: RowTable) -> bool {

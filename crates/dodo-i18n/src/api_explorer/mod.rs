@@ -35,7 +35,6 @@ pub enum Text {
     RequestTabBody,
     RequestTabAuth,
     RequestTabScripts,
-    Add,
     AddParameter,
     AddHeader,
     NoActiveParams,

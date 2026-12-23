@@ -16,7 +16,7 @@
 //! choice is argued.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Editor, EditorState};
+use gpui_kit::component::input::EditorState;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -160,12 +160,12 @@ impl ApiExplorer {
                 this.child(self.syntax_error_strip(line, detail, cx))
             })
             .child(
-                div().flex_1().min_h_0().min_w_0().overflow_hidden().child(
-                    Editor::new(&editor)
-                        .font_family(cx.theme().mono_font_family.clone())
-                        .text_size(cx.theme().mono_font_size)
-                        .size_full(),
-                ),
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(dodo_ui::code_editor(&editor, cx)),
             )
     }
 

@@ -66,7 +66,7 @@ impl ApiExplorer {
                     .overflow_y_scroll()
                     .px_3()
                     .py_2()
-                    .text_size(cx.theme().mono_font_size)
+                    .text_size(dodo_ui::scaled(12.))
                     .font_family(cx.theme().mono_font_family.clone())
                     .children(entries.iter().map(|entry| self.console_line(entry, cx)))
                     .into_any_element()

@@ -3,18 +3,14 @@
 
 use std::time::Duration;
 
+use dodo_ui::{Tab, faint, ghost_small, scaled, segmented, surface, tag, underline_tabs};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Editor;
-use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::tag::Tag;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{
-    ActiveTheme as _, Selectable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, div, px, relative,
 };
 
 use crate::app_icon::AppIcon;
@@ -27,6 +23,7 @@ use crate::services::http::cookies::{Cookie, cookies_from_headers};
 use crate::state::response::{BodyView, Outcome, ResponseTab};
 use crate::state::tab::RequestTabState;
 use crate::views::explorer::ApiExplorer;
+use crate::views::request_tabs::TAB_STRIP_HEIGHT;
 
 impl ApiExplorer {
     /// The response column.
@@ -54,20 +51,14 @@ impl ApiExplorer {
             // Same reason as `render_request_editor`: without `min_w_0` a wide
             // pane widens the whole column instead of being bounded by it.
             .min_w_0()
-            .map(|this| {
-                if side_by_side {
-                    this.border_l_1()
-                } else {
-                    this.border_t_1()
-                }
-            })
-            .border_color(cx.theme().border)
             .child(self.response_header(&tab, side_by_side, cx))
             .when(!collapsed, |this| {
-                this.when(body_controls, |this| {
-                    this.child(self.response_body_toolbar(&tab, cx))
-                })
-                .child(div().flex_1().min_h_0().child(self.response_pane(&tab, cx)))
+                // The pane first: drawing Tree is what parses it, and the
+                // footer says which of the two it is under.
+                this.child(div().flex_1().min_h_0().child(self.response_pane(&tab, cx)))
+                    .when(body_controls, |this| {
+                        this.child(self.response_body_footer(&tab, cx))
+                    })
             })
             .into_any_element()
     }
@@ -87,10 +78,12 @@ impl ApiExplorer {
         h_flex()
             .w_full()
             .min_w_0()
-            .h(px(38.))
+            .h(px(TAB_STRIP_HEIGHT))
+            .flex_shrink_0()
             .items_center()
             .gap_2()
-            .pr_2()
+            .px_3()
+            .bg(surface(cx))
             .border_b_1()
             .border_color(cx.theme().border)
             .child(self.response_tabs(tab, cx))
@@ -136,21 +129,14 @@ impl ApiExplorer {
         match &tab.read(cx).response.outcome {
             Outcome::Idle => div().into_any_element(),
             Outcome::InFlight => div()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
+                .text_size(scaled(11.))
+                .text_color(faint(cx))
                 .child(t(api_response::Text::Sending, cx))
                 .into_any_element(),
-            Outcome::Failed(_) => Tag::custom(
-                cx.theme().danger.opacity(0.15),
-                cx.theme().danger,
-                cx.theme().danger.opacity(0.4),
-            )
-            .small()
-            .rounded(cx.theme().radius)
-            .child(
-                div()
-                    .font_bold()
-                    .child(t(api_response::Text::RequestFailed, cx)),
+            Outcome::Failed(_) => tag(
+                t(api_response::Text::RequestFailed, cx),
+                Some(cx.theme().danger),
+                cx,
             )
             .into_any_element(),
             // Copied out by value: `exchange` borrows from the tab, which
@@ -179,7 +165,6 @@ impl ApiExplorer {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let caption = t(class.label(), cx);
-        let muted = cx.theme().muted_foreground;
 
         h_flex()
             .items_center()
@@ -191,24 +176,23 @@ impl ApiExplorer {
                     .tooltip(move |window, cx| Tooltip::new(caption.clone()).build(window, cx)),
             )
             .child(
-                h_flex()
-                    .items_center()
-                    .gap_1p5()
-                    .text_xs()
+                div()
+                    .whitespace_nowrap()
                     .font_family(cx.theme().mono_font_family.clone())
-                    .text_color(muted)
-                    .child(format_duration(elapsed))
-                    // A drawn dot rather than a `·` in the text, so the pair
-                    // needs no sentence of its own in the catalogue.
-                    .child(div().size(px(3.)).rounded_full().bg(muted))
-                    .child(format_size(size_bytes)),
+                    .text_size(scaled(11.))
+                    .text_color(faint(cx))
+                    .child(format!(
+                        "{} · {}",
+                        format_duration(elapsed),
+                        format_size(size_bytes)
+                    )),
             )
             .into_any_element()
     }
 
     /// The tab strip. It gets the header's leftover width and scrolls its own
     /// tabs when there is not enough of it, so a narrow column can never push
-    /// the status tags off the edge.
+    /// the status tag off the edge.
     fn response_tabs(
         &self,
         tab: &Entity<RequestTabState>,
@@ -224,152 +208,186 @@ impl ApiExplorer {
             .position(|candidate| *candidate == active)
             .unwrap_or(0);
 
-        let switch_tab = tab.clone();
-
-        // `TabBar` sizes itself to its tabs and has no width of its own, so it
-        // needs a slot that both bounds it (`flex_1` + `min_w_0`) and clips it.
-        // Without `overflow_hidden` it spills out of the slot and paints over
-        // the status tags beside it.
-        div().flex_1().min_w_0().overflow_hidden().px_1().child(
-            // Denser than the request strip: this row also carries the status
-            // tags, and both have to fit a half-width column.
-            TabBar::new("response-panes")
-                .xsmall()
-                .selected_index(selected)
-                .children(ResponseTab::ALL.map(|pane| {
-                    let tab = Tab::new().label(t(pane.label(), cx));
-                    match pane {
-                        // The count badge the reference shows beside Headers.
-                        ResponseTab::Headers if header_count > 0 => tab.suffix(
-                            Tag::secondary()
-                                .small()
-                                .rounded_full()
-                                .child(format!("{header_count}")),
-                        ),
-                        // Passed over total, in the colour of the worst
-                        // outcome — one fraction reads better than a
-                        // green/red pair in a strip that already has to fit
-                        // five tabs plus the status tags.
-                        ResponseTab::Tests if tests.is_some() => {
-                            let summary = tests.expect("checked");
-                            let tone = if summary.all_passed() {
-                                Tag::success()
-                            } else if summary.failed > 0 {
-                                Tag::danger()
-                            } else {
-                                Tag::warning()
-                            };
-                            tab.suffix(tone.small().rounded_full().child(summary.badge()))
-                        }
-                        // Errors a script logged while the user was looking at
-                        // another pane. Cleared by opening the Console, not by
-                        // the next send.
-                        ResponseTab::Console if console_errors > 0 => tab.suffix(
-                            Tag::danger()
-                                .small()
-                                .rounded_full()
-                                .child(format!("{console_errors}")),
-                        ),
-                        _ => tab,
-                    }
-                }))
-                .on_click(cx.listener(move |_, index: &usize, _, cx| {
-                    let Some(pane) = ResponseTab::ALL.get(*index).copied() else {
-                        return;
+        let tabs = ResponseTab::ALL.map(|pane| {
+            let tab = Tab::new(t(pane.label(), cx));
+            match (pane, tests) {
+                (ResponseTab::Headers, _) if header_count > 0 => {
+                    tab.count(Some(header_count.to_string()))
+                }
+                // Passed over total, in the colour of the worst outcome — one
+                // fraction reads better than a green/red pair in a strip that
+                // already has to fit five tabs plus the status tag.
+                (ResponseTab::Tests, Some(summary)) => {
+                    let tone = if summary.all_passed() {
+                        cx.theme().success
+                    } else if summary.failed > 0 {
+                        cx.theme().danger
+                    } else {
+                        cx.theme().warning
                     };
-                    switch_tab.update(cx, |state, cx| {
-                        state.response.active_tab = pane;
-                        if pane == ResponseTab::Console {
-                            state.response.console.mark_read();
-                        }
-                        cx.notify();
-                    });
+                    tab.status(summary.badge(), tone)
+                }
+                // Errors a script logged while the user was looking at another
+                // pane. Cleared by opening the Console, not by the next send.
+                (ResponseTab::Console, _) if console_errors > 0 => {
+                    tab.status(console_errors.to_string(), cx.theme().danger)
+                }
+                _ => tab,
+            }
+        });
+        let (view, switch_tab) = (cx.entity(), tab.clone());
+
+        underline_tabs(
+            "response-panes",
+            tabs,
+            selected,
+            move |index, _, cx| {
+                let pane = ResponseTab::ALL[index];
+                switch_tab.update(cx, |state, cx| {
+                    state.response.active_tab = pane;
+                    if pane == ResponseTab::Console {
+                        state.response.console.mark_read();
+                    }
                     cx.notify();
-                })),
+                });
+                view.update(cx, |_, cx| cx.notify());
+            },
+            cx,
         )
     }
 
-    /// The Body tab's own controls, on a slim row of their own now that the
-    /// header row carries the status tags.
-    fn response_body_toolbar(
+    /// The Body tab's one strip, under the body so the document starts where
+    /// the tabs end: how it is shown, how much of it, and what to do with it.
+    ///
+    /// The line range states exactly what is on screen and what is not, so a
+    /// capped render is never a silent one.
+    fn response_body_footer(
         &self,
         tab: &Entity<RequestTabState>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let state = tab.read(cx);
-        let body_view = state.response.body_view;
-        let kind = state
-            .response
-            .exchange()
-            .map_or(BodyKind::Text, |exchange| exchange.kind);
+        let response = &tab.read(cx).response;
+        let exchange = response.exchange();
+        let kind = exchange.map_or(BodyKind::Text, |exchange| exchange.kind);
+        let truncated = exchange.is_some_and(|exchange| exchange.truncated);
+        let body_view = response.body_view;
+        let tree = response.shows_tree();
+        let total = response.total_lines;
+        let shown = response.visible_lines.min(total);
+        let has_more = response.has_more_lines() && !tree;
+        let more_tab = tab.clone();
 
         h_flex()
             .w_full()
             .min_w_0()
-            .justify_end()
-            .px_2()
-            .py_1()
-            .border_b_1()
+            .flex_shrink_0()
+            .gap_2()
+            .px_3()
+            .py(px(6.))
+            .bg(surface(cx))
+            .border_t_1()
             .border_color(cx.theme().border)
-            .child(self.body_controls(tab, body_view, kind, cx))
+            .text_size(scaled(11.))
+            .text_color(faint(cx))
+            .child(self.body_modes(tab, body_view, kind, cx))
+            .child(div().flex_1().min_w_0().truncate().when(!tree, |this| {
+                this.child(t(api_response::Text::LineRange { shown, total }, cx))
+            }))
+            .when(truncated, |this| {
+                this.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(cx.theme().warning)
+                        .child(t(api_scripts::Text::BodyTruncated, cx)),
+                )
+            })
+            .when(has_more, |this| {
+                this.child(
+                    ghost_small(
+                        "load-more-lines",
+                        t(api_response::Text::LoadMoreLines, cx),
+                        false,
+                        cx,
+                    )
+                    .on_click(cx.listener(move |_, _, window, cx| {
+                        more_tab.update(cx, |state, cx| {
+                            state.response.show_more_lines();
+                            state.refresh_body(window, cx);
+                            cx.notify();
+                        });
+                        cx.notify();
+                    })),
+                )
+            })
+            .child(self.body_actions(tab, cx))
     }
 
-    /// Pretty / Raw, plus Preview for HTML and Tree for JSON, then Copy and
-    /// Save-to-file. The mode buttons that only make sense for a given body kind
-    /// are shown only for that kind rather than as dead controls.
-    fn body_controls(
+    /// Pretty / Raw, plus Preview for HTML and Tree for JSON. A mode that only
+    /// makes sense for one kind of body is offered only for that kind.
+    fn body_modes(
         &self,
         tab: &Entity<RequestTabState>,
-        body_view: BodyView,
+        current: BodyView,
         kind: BodyKind,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut modes = vec![
+            (BodyView::Pretty, api_response::Text::BodyPretty),
+            (BodyView::Raw, api_response::Text::BodyRaw),
+        ];
+        match kind {
+            BodyKind::Html => modes.push((BodyView::Preview, api_response::Text::BodyPreview)),
+            BodyKind::Json => modes.push((BodyView::Tree, api_response::Text::BodyTree)),
+            _ => {}
+        }
+        let selected = modes
+            .iter()
+            .position(|(mode, _)| *mode == current)
+            .unwrap_or(0);
+        let labels: Vec<_> = modes
+            .iter()
+            .map(|(_, label)| (t(label.clone(), cx), None))
+            .collect();
+        let (view, tab) = (cx.entity(), tab.clone());
+
+        segmented(
+            "response-body-mode",
+            labels,
+            selected,
+            move |index, window, cx| {
+                let mode = modes[index].0;
+                tab.update(cx, |state, cx| {
+                    state.response.body_view = mode;
+                    // Tree renders its own element; every other mode fills the
+                    // shared editor.
+                    if mode != BodyView::Tree {
+                        state.refresh_body(window, cx);
+                    }
+                    cx.notify();
+                });
+                view.update(cx, |_, cx| cx.notify());
+            },
+            cx,
+        )
+    }
+
+    /// Copy and Save-to-file.
+    fn body_actions(
+        &self,
+        tab: &Entity<RequestTabState>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let copy_tab = tab.clone();
 
         h_flex()
-            .items_center()
-            .gap_1()
-            .child(self.body_mode_button(
-                tab,
-                body_view,
-                BodyView::Pretty,
-                api_response::Text::BodyPretty.into(),
-                "body-pretty",
-                cx,
-            ))
-            .child(self.body_mode_button(
-                tab,
-                body_view,
-                BodyView::Raw,
-                api_response::Text::BodyRaw.into(),
-                "body-raw",
-                cx,
-            ))
-            .when(kind == BodyKind::Html, |this| {
-                this.child(self.body_mode_button(
-                    tab,
-                    body_view,
-                    BodyView::Preview,
-                    api_response::Text::BodyPreview.into(),
-                    "body-preview",
-                    cx,
-                ))
-            })
-            .when(kind == BodyKind::Json, |this| {
-                this.child(self.body_mode_button(
-                    tab,
-                    body_view,
-                    BodyView::Tree,
-                    api_response::Text::BodyTree.into(),
-                    "body-tree",
-                    cx,
-                ))
-            })
+            .flex_shrink_0()
             .child(
                 Button::new("body-copy")
                     .ghost()
                     .xsmall()
                     .icon(AppIcon::Copy)
+                    .text_color(faint(cx))
                     .tooltip(t(api_scripts::Text::Copy, cx))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         // Copies the whole body, not just the windowed part —
@@ -389,38 +407,10 @@ impl ApiExplorer {
                     .ghost()
                     .xsmall()
                     .icon(AppIcon::Save)
+                    .text_color(faint(cx))
                     .tooltip(t(api_response::Text::SaveToFile, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.save_body_to_file(cx))),
             )
-    }
-
-    /// One body-view mode toggle. Every mode but Tree refreshes the shared
-    /// editor; Tree renders its own element, so it only flips the mode.
-    fn body_mode_button(
-        &self,
-        tab: &Entity<RequestTabState>,
-        current: BodyView,
-        target: BodyView,
-        label: Str,
-        id: &'static str,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let tab = tab.clone();
-        Button::new(id)
-            .ghost()
-            .xsmall()
-            .selected(current == target)
-            .label(t(label, cx))
-            .on_click(cx.listener(move |_, _, window, cx| {
-                tab.update(cx, |state, cx| {
-                    state.response.body_view = target;
-                    if target != BodyView::Tree {
-                        state.refresh_body(window, cx);
-                    }
-                    cx.notify();
-                });
-                cx.notify();
-            }))
     }
 
     fn response_pane(
@@ -491,13 +481,6 @@ impl ApiExplorer {
     fn body_pane(&self, tab: &Entity<RequestTabState>, cx: &mut Context<Self>) -> impl IntoElement {
         let state = tab.read(cx);
         let body = state.response.body.clone();
-        let shown = state.response.visible_lines.min(state.response.total_lines);
-        let total = state.response.total_lines;
-        let has_more = state.response.has_more_lines();
-        let truncated = state
-            .response
-            .exchange()
-            .is_some_and(|exchange| exchange.truncated);
         // The HTML preview is honestly a text rendering, not a real page; the
         // note says so at the top of the pane.
         let preview_note = state.response.body_view == BodyView::Preview
@@ -505,8 +488,6 @@ impl ApiExplorer {
                 .response
                 .exchange()
                 .is_some_and(|exchange| exchange.kind == BodyKind::Html);
-        let more_tab = tab.clone();
-
         v_flex()
             .size_full()
             .when(preview_note, |this| {
@@ -522,51 +503,10 @@ impl ApiExplorer {
                 )
             })
             .child(
-                div().flex_1().min_h_0().child(
-                    Editor::new(&body)
-                        .font_family(cx.theme().mono_font_family.clone())
-                        .text_size(cx.theme().mono_font_size)
-                        .size_full(),
-                ),
-            )
-            .child(
-                // The footer states exactly what is on screen and what is not,
-                // so a capped render is never a silent one.
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .justify_between()
-                    .px_3()
-                    .py_1()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(div().child(t(api_response::Text::LineRange { shown, total }, cx)))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_2()
-                            .when(truncated, |this| {
-                                this.child(div().child(t(api_scripts::Text::BodyTruncated, cx)))
-                            })
-                            .when(has_more, |this| {
-                                this.child(
-                                    Button::new("load-more-lines")
-                                        .ghost()
-                                        .xsmall()
-                                        .label(t(api_response::Text::LoadMoreLines, cx))
-                                        .on_click(cx.listener(move |_, _, window, cx| {
-                                            more_tab.update(cx, |state, cx| {
-                                                state.response.show_more_lines();
-                                                state.refresh_body(window, cx);
-                                                cx.notify();
-                                            });
-                                            cx.notify();
-                                        })),
-                                )
-                            }),
-                    ),
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(dodo_ui::code_editor(&body, cx)),
             )
     }
 
@@ -623,7 +563,7 @@ impl ApiExplorer {
                     .overflow_scroll()
                     .p_1()
                     .font_family(cx.theme().mono_font_family.clone())
-                    .text_size(cx.theme().mono_font_size)
+                    .text_size(scaled(12.))
                     .children(row_elements),
             )
             .when(truncated, |this| {
@@ -765,8 +705,7 @@ impl ApiExplorer {
 
         let rows: Vec<_> = cookies
             .into_iter()
-            .enumerate()
-            .map(|(index, cookie)| cookie_row(index, cookie, cx))
+            .map(|cookie| cookie_row(cookie, cx))
             .collect();
 
         div()
@@ -796,28 +735,26 @@ impl ApiExplorer {
             .child(
                 v_flex()
                     .w_full()
-                    .children(
-                        headers
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, (name, value))| {
-                                h_flex()
-                                    .w_full()
-                                    .items_start()
-                                    .gap_3()
-                                    .px_3()
-                                    .py_1p5()
-                                    .border_b_1()
-                                    .border_color(cx.theme().border.opacity(0.5))
-                                    .text_xs()
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .when(index % 2 == 1, |this| this.bg(cx.theme().list_even))
-                                    .child(
-                                        div().w(px(220.)).flex_shrink_0().font_bold().child(name),
-                                    )
-                                    .child(div().flex_1().min_w_0().child(value))
-                            }),
-                    ),
+                    .children(headers.into_iter().map(|(name, value)| {
+                        h_flex()
+                            .w_full()
+                            .items_start()
+                            .gap_3()
+                            .px_3()
+                            .py_1p5()
+                            .border_b_1()
+                            .border_color(cx.theme().border)
+                            .text_size(scaled(11.5))
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .child(div().w(relative(0.36)).flex_shrink_0().child(name))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(value),
+                            )
+                    })),
             )
     }
 }
@@ -842,7 +779,7 @@ fn scalar_text(text: &str, kind: ScalarKind) -> String {
 }
 
 /// One cookie: its `name = value`, then its attributes as small tags.
-fn cookie_row(index: usize, cookie: Cookie, cx: &Context<ApiExplorer>) -> impl IntoElement {
+fn cookie_row(cookie: Cookie, cx: &Context<ApiExplorer>) -> impl IntoElement {
     let attributes = cookie.attributes;
     v_flex()
         .w_full()
@@ -850,8 +787,7 @@ fn cookie_row(index: usize, cookie: Cookie, cx: &Context<ApiExplorer>) -> impl I
         .px_3()
         .py_2()
         .border_b_1()
-        .border_color(cx.theme().border.opacity(0.5))
-        .when(index % 2 == 1, |this| this.bg(cx.theme().list_even))
+        .border_color(cx.theme().border)
         .child(
             h_flex()
                 .w_full()
@@ -885,7 +821,7 @@ fn cookie_row(index: usize, cookie: Cookie, cx: &Context<ApiExplorer>) -> impl I
                             Some(value) => format!("{}={value}", attribute.name),
                             None => attribute.name,
                         };
-                        Tag::secondary().small().child(text)
+                        tag(text, None, cx)
                     })),
             )
         })

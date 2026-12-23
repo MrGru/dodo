@@ -12,7 +12,6 @@
 //! the bytes are read once, at send time, in `services::http::upload`.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Editor;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Selectable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
@@ -166,7 +165,17 @@ impl ApiExplorer {
                 .ghost()
                 .xsmall()
                 .selected(candidate == current)
-                .label(t(candidate.label(), cx))
+                .text_color(if candidate == current {
+                    cx.theme().foreground
+                } else {
+                    dodo_ui::faint(cx)
+                })
+                .child(
+                    div()
+                        .text_size(dodo_ui::scaled(11.5))
+                        .font_medium()
+                        .child(t(candidate.label(), cx)),
+                )
                 .on_click(cx.listener(move |_, _, _, cx| {
                     switch_tab.update(cx, |state, cx| {
                         state.request.body_type = candidate;
@@ -198,12 +207,7 @@ impl ApiExplorer {
             let editor = state.request.body_editor.clone();
             return div()
                 .size_full()
-                .child(
-                    Editor::new(&editor)
-                        .font_family(cx.theme().mono_font_family.clone())
-                        .text_size(cx.theme().mono_font_size)
-                        .size_full(),
-                )
+                .child(dodo_ui::code_editor(&editor, cx))
                 .into_any_element();
         }
 

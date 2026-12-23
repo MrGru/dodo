@@ -11,6 +11,8 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::NoCollectionsHint => "Saved requests will be grouped here.".into(),
         Text::ImportCollection => "Import a collection".into(),
         Text::NewCollection => "New collection".into(),
+        Text::New => "New".into(),
+        Text::TogglePanel => "Show or hide the side panel".into(),
         Text::NewFolder => "New folder".into(),
         Text::Rename => "Rename".into(),
         Text::Duplicate => "Duplicate".into(),

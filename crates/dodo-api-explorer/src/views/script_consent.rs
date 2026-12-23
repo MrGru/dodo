@@ -230,7 +230,7 @@ impl Render for ScriptConsentDialog {
                             .child(
                                 Editor::new(editor)
                                     .font_family(cx.theme().mono_font_family.clone())
-                                    .text_size(cx.theme().mono_font_size)
+                                    .text_size(dodo_ui::scaled(12.))
                                     .size_full(),
                             ),
                     )

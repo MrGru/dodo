@@ -332,7 +332,7 @@ impl ApiExplorer {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_sm()
+                            .text_size(dodo_ui::scaled(12.))
                             .child(result.name.clone()),
                     )
                     .child(

@@ -19,7 +19,6 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::RequestTabBody => "Body".into(),
         Text::RequestTabAuth => "Auth".into(),
         Text::RequestTabScripts => "Scripts".into(),
-        Text::Add => "Add".into(),
         Text::AddParameter => "Add parameter".into(),
         Text::AddHeader => "Add header".into(),
         Text::NoActiveParams => "No active params".into(),
@@ -30,7 +29,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::ParamValuePlaceholder => "Value".into(),
         Text::HeaderKeyPlaceholder => "Header".into(),
         Text::HeaderValuePlaceholder => "Value".into(),
-        Text::ColumnDescription => "DESCRIPTION".into(),
+        Text::ColumnDescription => "Description".into(),
         Text::DescriptionPlaceholder => "Description".into(),
         Text::DuplicateRow => "Duplicate row".into(),
         Text::MoveRowUp => "Move row up".into(),
@@ -107,7 +106,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
             format!("The response is not text this viewer can show ({detail}).").into()
         }
         Text::Unexpected(detail) => format!("The request failed: {detail}").into(),
-        Text::SearchCollectionsPlaceholder => "Search collections".into(),
+        Text::SearchCollectionsPlaceholder => "Filter requests…".into(),
         Text::DefaultCollectionName => "New collection".into(),
         Text::DefaultFolderName => "New folder".into(),
         Text::SaveToCollectionNote => "Saved into your collections.".into(),
@@ -118,7 +117,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
             "One entry per line as Key: Value. Begin a line with # to disable it.".into()
         }
         Text::UntitledRequest => "Untitled".into(),
-        Text::ColumnType => "TYPE".into(),
+        Text::ColumnType => "Type".into(),
         Text::FieldKindText => "Text".into(),
         Text::FieldKindFile => "File".into(),
         Text::ChooseFile => "Choose file…".into(),

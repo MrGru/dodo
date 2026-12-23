@@ -19,7 +19,6 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::RequestTabBody => "Nội dung".into(),
         Text::RequestTabAuth => "Xác thực".into(),
         Text::RequestTabScripts => "Kịch bản".into(),
-        Text::Add => "Thêm".into(),
         Text::AddParameter => "Thêm tham số".into(),
         Text::AddHeader => "Thêm header".into(),
         Text::NoActiveParams => "Không có tham số nào bật".into(),
@@ -30,7 +29,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::ParamValuePlaceholder => "Giá trị".into(),
         Text::HeaderKeyPlaceholder => "Tên header".into(),
         Text::HeaderValuePlaceholder => "Giá trị".into(),
-        Text::ColumnDescription => "MÔ TẢ".into(),
+        Text::ColumnDescription => "Mô tả".into(),
         Text::DescriptionPlaceholder => "Mô tả".into(),
         Text::DuplicateRow => "Nhân đôi dòng".into(),
         Text::MoveRowUp => "Chuyển dòng lên".into(),
@@ -107,7 +106,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
             format!("Phản hồi không phải văn bản có thể hiển thị ({detail}).").into()
         }
         Text::Unexpected(detail) => format!("Yêu cầu thất bại: {detail}").into(),
-        Text::SearchCollectionsPlaceholder => "Tìm bộ sưu tập".into(),
+        Text::SearchCollectionsPlaceholder => "Lọc yêu cầu…".into(),
         Text::DefaultCollectionName => "Bộ sưu tập mới".into(),
         Text::DefaultFolderName => "Thư mục mới".into(),
         Text::SaveToCollectionNote => "Đã lưu vào bộ sưu tập của bạn.".into(),
@@ -118,7 +117,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
             "Mỗi dòng một mục dạng Key: Value. Bắt đầu dòng bằng # để tắt mục đó.".into()
         }
         Text::UntitledRequest => "Chưa đặt tên".into(),
-        Text::ColumnType => "LOẠI".into(),
+        Text::ColumnType => "Loại".into(),
         Text::FieldKindText => "Văn bản".into(),
         Text::FieldKindFile => "Tệp".into(),
         Text::ChooseFile => "Chọn tệp…".into(),
