@@ -446,8 +446,7 @@ label column at `flex_1().max_w_3_5()` and the control in a bare `div().id("fiel
 shrinks**. So the row needs `256 + 12 + 0.6 * row` to hold both, and dodo's rows are 494px wide:
 in the old 760px Settings dialog the input was laid out at x=524.5 with width 256, reaching 780.5px inside a 726px
 panel — outside the card, where it is clipped. That shipped in the Quick navigation page's first
-round and is what `settings::input_item` now prevents; `settings::row_layout` measures both halves
-against a real frame.
+round. dodo's Settings page no longer uses this panel; the note stands for the next user of it.
 
 Stacked, the control is `w_full` and therefore bounded by the row at every width. The library
 reaches for the same stacked layout by itself — `Settings::render` wraps the page in a
@@ -474,12 +473,11 @@ Four behaviours that surprise people:
   input and selected page are that private state, so nothing outside can read the query or set
   the page. `default_selected_index` is read *only* when the state is first created, so the only
   way to drive the selection from outside is to hand `Settings::new` a **different id** —
-  dodo keeps a `nonce` in `SettingsView` for exactly that. A new id also resets the sidebar's
+  which works, but a new id also resets the sidebar's
   resizable width, which is the price.
 - `SettingField<T>` implements `Styled`, and the refinement lands on the field's own control
   (e.g. the dropdown `Button`). That is the hook for highlighting one item.
-  `Settings::searchable(false)` leaves the built-in search box out (GPUI Kit 1.0); dodo draws
-  its own over the dialog.
+  `Settings::searchable(false)` leaves the built-in search box out (GPUI Kit 1.0).
 
 ## Searchable `List` — the command-palette primitive
 

@@ -1,62 +1,69 @@
 use std::{cell::Cell, rc::Rc};
 
-use gpui_kit::component::list::{List, ListState};
-use gpui_kit::component::setting::{SelectIndex, Settings};
-use gpui_kit::component::{ActiveTheme as _, v_flex};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::appearance::{Swatch, swatches};
-use super::general::StartupStatus;
-use super::pages::pages;
-use super::search::{SearchDelegate, Setting};
-use super::{DismissSettingsResults, SEARCH_CONTEXT, SIDEBAR_WIDTH};
-use crate::i18n::{shell, t};
+use super::appearance::{self, Swatches, swatches};
+use super::general::{self, StartupStatus};
+use super::pages::{Section, heading, highlighted, scaled, track};
+use super::quick_nav::{self, PatternField, pattern_fields};
+use super::search::{Setting, find};
+use super::{
+    DismissSettingsResults, NextSettingsResult, PreviousSettingsResult, SEARCH_CONTEXT, features,
+};
+use crate::app_icon::AppIcon;
+use crate::i18n::{Language, LanguageExt as _, shell, t};
 use crate::layout::Layout;
 
-/// Height of the search box once the user has typed something. It is fixed so
-/// that the list's own `size_full` layout has a definite box to fill; an empty
-/// query collapses the box back to [`collapsed_height`].
-///
-/// While searching the box is drawn as a `deferred` overlay, so growing to this
-/// height covers the settings panel instead of pushing it down. **Collapsed, it
-/// is drawn in normal layout flow instead** — see [`SettingsView::render`] for
-/// why the always-visible query input must not depend on the overlay path.
-const RESULTS_HEIGHT: f32 = 232.;
+/// The left column's width, and what it gives up on a page too narrow to hold
+/// it beside a row of controls.
+const COLUMN_WIDTH: f32 = 224.;
+const NARROW_COLUMN_WIDTH: f32 = 200.;
+const NARROW_PAGE: f32 = 640.;
+/// The section's own padding and the widest it is laid out.
+const CONTENT_PADDING_X: f32 = 28.;
+const NARROW_CONTENT_PADDING_X: f32 = 16.;
+const CONTENT_PADDING_Y: f32 = 22.;
+const CONTENT_MAX_WIDTH: f32 = 760.;
 
-/// The widest the search box grows. On a wide pane a full-width query field is
-/// a long empty bar; this is about the width of the result rows' text.
-const SEARCH_MAX_WIDTH: f32 = 520.;
-
-/// Height of the search box with no results under it.
-///
-/// The library draws the query input at `h_8` — 2rem, so it tracks the font
-/// size setting — with a 1px rule under it, and the box adds its own 1px border
-/// top and bottom.
-fn collapsed_height(window: &Window) -> Pixels {
-    window.rem_size() * 2. + px(3.)
+/// The left column's width, the section's side padding and the section's own
+/// width, on a page this wide.
+pub(super) fn columns(page: Pixels) -> (Pixels, Pixels, Pixels) {
+    let (column, padding) = if page < px(NARROW_PAGE) {
+        (px(NARROW_COLUMN_WIDTH), px(NARROW_CONTENT_PADDING_X))
+    } else {
+        (px(COLUMN_WIDTH), px(CONTENT_PADDING_X))
+    };
+    let content = page - column - padding * 2.;
+    (column, padding, content.min(px(CONTENT_MAX_WIDTH)))
 }
 
-/// The Settings page: the search box and result list above the library's own
-/// settings panel, filling the main pane.
+/// The Settings page: the search field and section list on the left, the open
+/// section on the right.
 pub(super) struct SettingsView {
-    search: Entity<ListState<SearchDelegate>>,
-    /// The pane the Features page edits. See [`open`] for why it is weak.
+    search: Entity<InputState>,
+    /// What the query finds, best first, and which one Enter takes. Listed in
+    /// the left column in place of the sections while there is a query.
+    results: Vec<Setting>,
+    selected: usize,
+    /// The pane the Features section edits. See [`super::page`] for why it is
+    /// weak.
     layout: WeakEntity<Layout>,
-    /// Index into the vec [`pages`] returns — the open sidebar entry.
-    page_ix: usize,
-    /// Bumped on every jump. `Settings` keeps its selected page in window state
-    /// keyed by the element id and reads `default_selected_index` only when
-    /// that state is first created, so handing it a fresh id is the only way to
-    /// drive the selection from outside.
-    nonce: usize,
-    /// Where the last jump landed. Its control is drawn with the accent colour
-    /// until the next jump, so the setting is obvious on arrival.
+    section: Section,
+    /// Where the last jump landed, marked until the next one so the setting is
+    /// obvious on arrival.
     highlight: Option<Setting>,
+    patterns: Vec<PatternField>,
     /// This field-local snapshot keeps the OS reader out of render.
     start_with_os: Rc<Cell<StartupStatus>>,
     /// The theme cards' colours, resolved once per open rather than per frame.
-    swatches: Rc<[Swatch]>,
+    swatches: Rc<[Swatches]>,
+    /// The language the search field's placeholder was last set in.
+    language: Language,
 }
 
 impl SettingsView {
@@ -65,17 +72,27 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let view = cx.entity().downgrade();
         let search = cx.new(|cx| {
-            let delegate = SearchDelegate {
-                view,
-                query: SharedString::default(),
-                matches: Vec::new(),
-                selected: None,
-            };
-
-            ListState::new(delegate, window, cx).searchable(true)
+            InputState::new(window, cx).placeholder(t(shell::Text::SearchSettingsPlaceholder, cx))
         });
+        cx.subscribe_in(
+            &search,
+            window,
+            |this, search, event, window, cx| match event {
+                InputEvent::Change => {
+                    this.results = find(&search.read(cx).value(), cx);
+                    this.selected = 0;
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => {
+                    if let Some(setting) = this.results.get(this.selected).copied() {
+                        this.navigate_to(setting, window, cx);
+                    }
+                }
+                _ => {}
+            },
+        )
+        .detach();
 
         let start_with_os = Rc::new(Cell::new(StartupStatus::Loading));
 
@@ -101,162 +118,305 @@ impl SettingsView {
 
         Self {
             search,
+            results: Vec::new(),
+            selected: 0,
             layout,
-            page_ix: 0,
-            nonce: 0,
+            section: Section::Appearance,
             highlight: None,
+            patterns: pattern_fields(window, cx),
             start_with_os,
             swatches: swatches(cx),
+            language: Language::current(cx),
         }
     }
 
-    /// Switches to the setting's section, highlights it, and clears the query so
-    /// the result list gets out of the way.
-    ///
-    /// The clearing is deferred: this runs from inside the list's own update, so
-    /// touching the list again here would panic.
-    pub(super) fn navigate_to(
-        &mut self,
-        setting: Setting,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.page_ix = setting.page_ix();
+    pub(super) fn show(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.section = section;
+        self.highlight = None;
+        cx.notify();
+    }
+
+    /// Opens the setting's section, marks it, and gives the section list back.
+    fn navigate_to(&mut self, setting: Setting, window: &mut Window, cx: &mut Context<Self>) {
+        self.section = setting.section();
         self.highlight = Some(setting);
-        self.nonce += 1;
-
-        cx.defer_in(window, Self::clear_search);
-        cx.notify();
+        self.clear_search(window, cx);
     }
 
-    /// Empties the search box and the results under it.
-    ///
-    /// `ListState::set_query` alone is not enough despite what its doc comment
-    /// says: it goes through `InputState::set_value`, which suppresses the
-    /// `Change` event, so the delegate's own search never runs. Clearing the
-    /// delegate by hand is the other half.
+    /// `set_value` suppresses the `Change` event, so the results go by hand.
     fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.search.update(cx, |list, cx| {
-            list.set_query("", window, cx);
-
-            let delegate = list.delegate_mut();
-            delegate.query = SharedString::default();
-            delegate.matches.clear();
-            delegate.selected = None;
-
-            cx.notify();
-        });
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.results.clear();
         cx.notify();
     }
 
-    /// Escape with results showing dismisses them; Escape with an empty query
-    /// propagates, letting the input, the list and finally the pane handle it
-    /// as before.
+    fn searching(&self, cx: &App) -> bool {
+        !self.search.read(cx).value().trim().is_empty()
+    }
+
+    /// Escape with a query dismisses it; Escape without one propagates, letting
+    /// the input and finally the pane handle it as before.
     fn dismiss_results(
         &mut self,
         _: &DismissSettingsResults,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.search.read(cx).delegate().query.is_empty() {
+        if self.searching(cx) {
+            self.clear_search(window, cx);
+        } else {
             cx.propagate();
-            return;
         }
-
-        self.clear_search(window, cx);
     }
-}
 
-impl Render for SettingsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let searching = !self.search.read(cx).delegate().query.is_empty();
-        let collapsed = collapsed_height(window);
+    fn next_result(&mut self, _: &NextSettingsResult, _: &mut Window, cx: &mut Context<Self>) {
+        self.selected = (self.selected + 1).min(self.results.len().saturating_sub(1));
+        cx.notify();
+    }
 
-        // The search box itself: one `List` widget — the query input plus, once
-        // the user types, the result list under it — inside the bordered card.
-        // Styled the same whether it sits in normal flow or floats.
-        let search_box = v_flex()
-            .overflow_hidden()
-            .bg(cx.theme().background)
-            .border_1()
-            .border_color(cx.theme().border)
-            .rounded(cx.theme().radius)
-            .when(searching, |this| this.shadow_md())
-            .child(
-                List::new(&self.search)
-                    .search_placeholder(t(shell::Text::SearchSettingsPlaceholder, cx)),
-            );
+    fn previous_result(
+        &mut self,
+        _: &PreviousSettingsResult,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected = self.selected.saturating_sub(1);
+        cx.notify();
+    }
+
+    /// An `InputState` keeps the placeholder it was given, so a language change
+    /// has to hand it the new one.
+    fn sync_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let language = Language::current(cx);
+        if self.language != language {
+            self.language = language;
+            self.search.update(cx, |search, cx| {
+                let placeholder = t(shell::Text::SearchSettingsPlaceholder, cx);
+                search.set_placeholder(placeholder, window, cx);
+            });
+        }
+    }
+
+    fn left_column(&self, width: Pixels, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme().clone();
+        let entries: Vec<AnyElement> = if self.searching(cx) {
+            self.results
+                .iter()
+                .enumerate()
+                .map(|(ix, &setting)| {
+                    column_button(("settings-result", ix), ix == self.selected, cx)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.navigate_to(setting, window, cx);
+                        }))
+                        .child(
+                            v_flex()
+                                .w_full()
+                                .min_w_0()
+                                .text_size(scaled(12.5))
+                                .child(div().w_full().truncate().child(t(setting.label(), cx)))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .truncate()
+                                        .text_size(scaled(10.5))
+                                        .text_color(theme.sidebar_foreground)
+                                        .child(t(setting.section().title(), cx)),
+                                ),
+                        )
+                        .into_any_element()
+                })
+                .collect()
+        } else {
+            Section::ALL
+                .into_iter()
+                .enumerate()
+                .map(|(ix, section)| {
+                    column_button(("settings-section", ix), section == self.section, cx)
+                        .on_click(cx.listener(move |this, _, _, cx| this.show(section, cx)))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .gap(px(9.))
+                                .text_size(scaled(12.5))
+                                .child(section.icon().view().with_size(px(15.)))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(t(section.title(), cx)),
+                                ),
+                        )
+                        .into_any_element()
+                })
+                .collect()
+        };
+        let nothing_found = self.searching(cx) && self.results.is_empty();
 
         v_flex()
             .key_context(SEARCH_CONTEXT)
             .on_action(cx.listener(Self::dismiss_results))
-            .size_full()
+            .on_action(cx.listener(Self::next_result))
+            .on_action(cx.listener(Self::previous_result))
+            .flex_shrink_0()
+            .w(width)
+            .h_full()
+            .bg(theme.tab_bar)
+            .border_r_1()
+            .border_color(theme.border)
             .child(
-                div()
-                    .w_full()
-                    .flex_none()
-                    .px_4()
-                    .py_3()
+                h_flex()
+                    .flex_shrink_0()
+                    .h(px(40.))
+                    .px_3()
                     .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        // The slot the search box occupies in the layout. It never grows:
-                        // it always reserves just the collapsed height, so the settings
-                        // panel below never moves.
-                        div()
-                            .relative()
-                            .w_full()
-                            .max_w(px(SEARCH_MAX_WIDTH))
-                            .flex_none()
-                            .h(collapsed)
-                            .map(|slot| {
-                                if searching {
-                                    // Expanded: the result list floats over the panel.
-                                    // `deferred` paints after the rest of the page,
-                                    // which puts the results on top of the panel; `left_0`
-                                    // + `right_0` size the box from the slot's own edges,
-                                    // so the input inside it gets a real width to lay text
-                                    // out in.
-                                    slot.child(
-                                        deferred(
-                                            search_box
-                                                .absolute()
-                                                .top_0()
-                                                .left_0()
-                                                .right_0()
-                                                .h(px(RESULTS_HEIGHT)),
-                                        )
-                                        .with_priority(1),
-                                    )
-                                } else {
-                                    // Collapsed: just the query input, drawn in normal
-                                    // layout flow. Keeping the always-visible box out of
-                                    // the `deferred` overlay is what the gpui-kit 0.6
-                                    // migration needed — the overlay path stopped
-                                    // painting it then, so the box does not depend on
-                                    // it to appear at rest.
-                                    slot.child(search_box.size_full())
-                                }
-                            }),
-                    ),
+                    .border_color(theme.border)
+                    .text_size(scaled(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(t(shell::Text::Settings, cx)),
             )
             .child(
-                div().flex_1().min_h_0().child(
-                    Settings::new(SharedString::from(format!("dodo-settings-{}", self.nonce)))
-                        .sidebar_width(SIDEBAR_WIDTH)
-                        .searchable(false)
-                        .default_selected_index(SelectIndex {
-                            page_ix: self.page_ix,
-                            group_ix: None,
-                        })
-                        .pages(pages(
-                            &self.layout,
-                            self.highlight,
-                            self.start_with_os.clone(),
-                            self.swatches.clone(),
-                            cx,
-                        )),
+                div().px_2().pt_2().pb_1().child(
+                    Input::new(&self.search)
+                        .small()
+                        .h(px(29.))
+                        .bg(track(cx))
+                        .border_color(theme.border)
+                        .text_size(scaled(12.))
+                        .prefix(
+                            AppIcon::Search
+                                .view()
+                                .with_size(px(13.))
+                                .text_color(theme.sidebar_foreground),
+                        ),
                 ),
+            )
+            .child(
+                v_flex()
+                    .id("settings-column")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_2()
+                    .py(px(10.))
+                    .gap_0p5()
+                    .children(entries)
+                    .when(nothing_found, |this| {
+                        this.child(
+                            div()
+                                .px(px(10.))
+                                .text_size(scaled(11.5))
+                                .text_color(theme.sidebar_foreground)
+                                .child(t(shell::Text::NoSettingsMatch, cx)),
+                        )
+                    }),
+            )
+    }
+
+    fn content(&self, width: Pixels, cx: &mut Context<Self>) -> Div {
+        let highlight = self.highlight;
+        let heading = heading(self.section, cx);
+        let content = v_flex()
+            .debug_selector(|| "settings-content".into())
+            .w(width)
+            .gap(px(18.));
+        match self.section {
+            // The mode sits by the title because it is about every card below.
+            Section::Appearance => content
+                .child(
+                    h_flex()
+                        .w_full()
+                        .flex_wrap()
+                        .justify_between()
+                        .gap_2()
+                        .child(heading.flex_1().min_w(px(180.)))
+                        .child(
+                            appearance::mode_control(cx)
+                                .when(highlight == Some(Setting::ThemeMode), |this| {
+                                    highlighted(this, cx)
+                                }),
+                        ),
+                )
+                .children(appearance::section(&self.swatches, width, highlight, cx)),
+            Section::General => {
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                let startup = Some(general::start_with_os_control(
+                    self.start_with_os.clone(),
+                    cx,
+                ));
+                #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+                let startup = None;
+                content
+                    .child(heading)
+                    .child(general::section(startup, highlight, cx))
+            }
+            Section::QuickNavigation => {
+                content
+                    .child(heading)
+                    .child(quick_nav::section(&self.patterns, highlight, cx))
+            }
+            Section::Features => {
+                content
+                    .child(heading)
+                    .child(features::section(&self.layout, highlight, cx))
+            }
+        }
+    }
+}
+
+/// One entry of the left column, a section or a search result.
+fn column_button(id: impl Into<ElementId>, active: bool, cx: &App) -> Button {
+    let theme = cx.theme();
+    Button::new(id)
+        .ghost()
+        .selected(active)
+        .w_full()
+        .min_w_0()
+        .h_auto()
+        .px(px(10.))
+        .py_2()
+        .rounded(theme.radius)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(if active {
+            theme.sidebar_accent_foreground
+        } else {
+            theme.muted_foreground
+        })
+        .bg(if active {
+            theme.sidebar_accent
+        } else {
+            transparent_black()
+        })
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_language(window, cx);
+        let page = self
+            .layout
+            .upgrade()
+            .map_or(window.viewport_size().width, |layout| {
+                layout.read(cx).page_width(window)
+            });
+        let (column, padding, content) = columns(page);
+
+        h_flex()
+            .size_full()
+            .items_stretch()
+            .child(self.left_column(column, cx))
+            .child(
+                div()
+                    // Per section, so each opens at its own top.
+                    .id(("settings-page", self.section as usize))
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .px(padding)
+                    .py(px(CONTENT_PADDING_Y))
+                    .overflow_y_scrollbar()
+                    .child(self.content(content, cx)),
             )
     }
 }

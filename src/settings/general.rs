@@ -1,9 +1,10 @@
 use std::{cell::Cell, rc::Rc};
 
-use gpui_kit::component::setting::SettingField;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::*;
 
+use super::pages::{card, row, segmented};
+use super::search::Setting;
 use crate::api_explorer::ScriptPolicy;
 use crate::api_explorer::models::script_consent::ConsentPolicy;
 use crate::i18n::{Language, LanguageExt, shell, t};
@@ -35,23 +36,86 @@ impl StartupStatus {
     }
 }
 
-pub(super) fn language_field() -> SettingField<SharedString> {
-    let options = Language::ALL
-        .map(|language| (language.code().into(), language.label().into()))
-        .to_vec();
+/// The General section. `startup` is the start-with-OS control, on the
+/// platforms that have one.
+pub(super) fn section(startup: Option<AnyElement>, highlight: Option<Setting>, cx: &App) -> Div {
+    let lit = |setting: Setting| highlight == Some(setting);
 
-    SettingField::dropdown(
-        options,
-        |cx: &App| Language::current(cx).code().into(),
-        |value: SharedString, cx: &mut App| {
-            let language = Language::from_code(&value);
+    card(cx)
+        .child(row(
+            t(shell::Text::Language, cx),
+            t(shell::Text::LanguageDescription, cx),
+            language_control(cx),
+            lit(Setting::Language),
+            cx,
+        ))
+        .children(startup.map(|control| {
+            row(
+                t(shell::Text::StartWithOs, cx),
+                t(shell::Text::StartWithOsDescription, cx),
+                control,
+                lit(Setting::StartWithOs),
+                cx,
+            )
+        }))
+        .child(row(
+            t(shell::Text::RunScripts, cx),
+            t(shell::Text::RunScriptsDescription, cx),
+            run_scripts_control(cx),
+            lit(Setting::RunScripts),
+            cx,
+        ))
+        // Only when there is something wrong with `session.json` — a refused
+        // file means nothing is being saved at all this run.
+        .children(Session::store_error(cx).map(|problem| {
+            row(
+                t(shell::Text::SessionStorageProblem, cx),
+                t(problem, cx),
+                div(),
+                false,
+                cx,
+            )
+        }))
+}
+
+fn language_control(cx: &App) -> Div {
+    segmented(
+        "language",
+        Language::ALL.map(|language| (language.label().into(), language)),
+        Language::current(cx),
+        |language, cx| {
             language.set(cx);
             // Persisted here rather than inside `Language::set`: `i18n` is the
             // mechanism and has no business knowing dodo writes files.
             Session::set_language(language.code(), cx);
         },
+        cx,
     )
-    .default_value(Language::default().code())
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(super) fn start_with_os_control(status: Rc<Cell<StartupStatus>>, cx: &App) -> AnyElement {
+    match status.get() {
+        StartupStatus::Loading => div()
+            .child(t(shell::Text::StartWithOsChecking, cx))
+            .into_any_element(),
+        StartupStatus::Unknown => div()
+            .child(t(shell::Text::StartWithOsStatusUnknown, cx))
+            .into_any_element(),
+        StartupStatus::Known(enabled) => Switch::new("start-with-os")
+            .checked(enabled)
+            .on_click(move |enabled: &bool, _, cx: &mut App| {
+                match crate::tray::startup::set_enabled(*enabled) {
+                    Ok(()) => status.set(StartupStatus::after_successful_set(*enabled)),
+                    Err(error) => {
+                        status.set(StartupStatus::after_failed_set());
+                        eprintln!("start with OS: {error}");
+                    }
+                }
+                cx.refresh_windows();
+            })
+            .into_any_element(),
+    }
 }
 
 /// Whether the API Explorer runs a request's scripts.
@@ -63,43 +127,12 @@ pub(super) fn language_field() -> SettingField<SharedString> {
 /// this stays deliberate rather than convenient. The *approvals* the prompt
 /// collects are persisted separately, per script — see
 /// `api_explorer::services::consent_store`.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-pub(super) fn start_with_os_field(status: Rc<Cell<StartupStatus>>) -> SettingField<SharedString> {
-    SettingField::render(move |_, _, cx| match status.get() {
-        StartupStatus::Loading => div()
-            .child(t(shell::Text::StartWithOsChecking, cx))
-            .into_any_element(),
-        StartupStatus::Unknown => div()
-            .child(t(shell::Text::StartWithOsStatusUnknown, cx))
-            .into_any_element(),
-        StartupStatus::Known(enabled) => {
-            let status = status.clone();
-            Switch::new("start-with-os")
-                .checked(enabled)
-                .on_click(move |enabled: &bool, _, cx: &mut App| {
-                    match crate::tray::startup::set_enabled(*enabled) {
-                        Ok(()) => status.set(StartupStatus::after_successful_set(*enabled)),
-                        Err(error) => {
-                            status.set(StartupStatus::after_failed_set());
-                            eprintln!("start with OS: {error}");
-                        }
-                    }
-                    cx.refresh_windows();
-                })
-                .into_any_element()
-        }
-    })
-}
-
-pub(super) fn run_scripts_field(cx: &App) -> SettingField<SharedString> {
-    let options = ConsentPolicy::ALL
-        .map(|policy| (policy.code().into(), t(policy.label(), cx)))
-        .to_vec();
-
-    SettingField::dropdown(
-        options,
-        |cx: &App| ScriptPolicy::current(cx).code().into(),
-        |value: SharedString, cx: &mut App| ScriptPolicy::set(ConsentPolicy::from_code(&value), cx),
+fn run_scripts_control(cx: &App) -> Div {
+    segmented(
+        "run-scripts",
+        ConsentPolicy::ALL.map(|policy| (t(policy.label(), cx), policy)),
+        ScriptPolicy::current(cx),
+        ScriptPolicy::set,
+        cx,
     )
-    .default_value(ConsentPolicy::default().code())
 }

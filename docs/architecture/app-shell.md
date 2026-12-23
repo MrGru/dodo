@@ -10,7 +10,7 @@ page if the question is "why is this a crate".
 src/main.rs        startup order, the crate aliases, the `paths` seam, app lifecycle, the window
 src/layout.rs      the sidebar, the pane, the width rule, quick navigation's routing
 src/tools.rs       the tool table: one row per tool
-src/settings/      the Settings dialog
+src/settings/      the Settings page
 src/session/       session.json — see docs/architecture/persistence.md
 src/quick_nav/     paste routing; a feature, not a tool
 src/tray/          the menu bar / notification-area item; a feature, not a tool

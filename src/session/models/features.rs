@@ -15,7 +15,7 @@
 //! written to `session.json`; the two are not the same type on purpose, because
 //! the file may say anything and this may not.
 //!
-//! # The four rules
+//! # The five rules
 //!
 //! 1. **The stored order decides, but only about tools this build has.** An
 //!    entry naming a tool that is not here is dropped rather than kept as a gap
@@ -38,6 +38,11 @@
 //!    is a correctness ordering — most specific first — and is not this. See
 //!    `quick_nav::models::detect`; dragging Base64 above JWT in the sidebar must
 //!    not change what a pasted token does.
+//! 5. **A tool stays in its block.** The sidebar always draws its blocks in one
+//!    order; what the user orders is the tools *within* each. The blocks come
+//!    from the tool table ([`Features::in_blocks`]), and a stored order from
+//!    before that rule — tools of different blocks interleaved — is split by
+//!    block with every tool's relative position and on/off choice kept.
 
 use crate::i18n::{Str, session};
 
@@ -50,6 +55,8 @@ pub struct Feature {
     /// `session.json` files the open tool under.
     pub code: &'static str,
     pub enabled: bool,
+    /// Which block of the sidebar the tool is drawn in. Rule 5.
+    block: usize,
 }
 
 /// Why a change to the tool list was refused.
@@ -119,6 +126,7 @@ impl Features {
             entries.push(Feature {
                 code,
                 enabled: record.enabled,
+                block: 0,
             });
         }
 
@@ -142,6 +150,7 @@ impl Features {
                 Feature {
                     code,
                     enabled: true,
+                    block: 0,
                 },
             );
         }
@@ -151,6 +160,30 @@ impl Features {
         }
 
         Self { entries }
+    }
+
+    /// Sorts the tools into the sidebar's blocks, keeping their order within
+    /// each. Rule 5; every move afterwards stays inside the tool's block.
+    pub fn in_blocks(mut self, block: impl Fn(&str) -> usize) -> Self {
+        for entry in &mut self.entries {
+            entry.block = block(entry.code);
+        }
+        self.entries.sort_by_key(|entry| entry.block);
+        self
+    }
+
+    /// The first and last index of the block the tool at `index` is in.
+    fn block_bounds(&self, index: usize) -> (usize, usize) {
+        let block = self.entries[index].block;
+        let first = self.entries.partition_point(|entry| entry.block < block);
+        let end = self.entries.partition_point(|entry| entry.block <= block);
+        (first, end - 1)
+    }
+
+    /// Whether [`Features::move_by`] would move this tool — what draws a move
+    /// button dead at either end of its block.
+    pub fn can_move(&self, code: &str, delta: isize) -> bool {
+        self.clone().move_by(code, delta)
     }
 
     /// Every tool, in sidebar order, shown or not. What the Features settings
@@ -231,7 +264,7 @@ impl Features {
         Ok(())
     }
 
-    /// Moves one tool to `index`, which is clamped to the list.
+    /// Moves one tool to `index`, which is clamped to the tool's block.
     ///
     /// This is the drop half of the drag: the settings page hands over the row
     /// the pointer was released on. Returns whether the order actually changed,
@@ -240,7 +273,8 @@ impl Features {
         let Some(from) = self.entries.iter().position(|entry| entry.code == code) else {
             return false;
         };
-        let to = index.min(self.entries.len().saturating_sub(1));
+        let (first, last) = self.block_bounds(from);
+        let to = index.clamp(first, last);
         if from == to {
             return false;
         }
@@ -268,7 +302,7 @@ impl Features {
         self.move_to(code, gap - usize::from(from < gap))
     }
 
-    /// Moves one tool by `delta` places, stopping at either end.
+    /// Moves one tool by `delta` places, stopping at either end of its block.
     ///
     /// The keyboard half of the reorder, and the reason the move-up/move-down
     /// buttons need nothing of their own: at the top, moving up is a no-op
@@ -278,9 +312,7 @@ impl Features {
         let Some(from) = self.entries.iter().position(|entry| entry.code == code) else {
             return false;
         };
-        let last = self.entries.len().saturating_sub(1) as isize;
-        let to = (from as isize + delta).clamp(0, last);
-        self.move_to(code, to as usize)
+        self.move_to(code, from.saturating_add_signed(delta))
     }
 
     /// What to write into `session.json`. The order is the list's order and the
@@ -665,9 +697,57 @@ mod tests {
             features.all()[1],
             Feature {
                 code: "beta",
-                enabled: false
+                enabled: false,
+                block: 0
             }
         );
+    }
+
+    // ---- rule 5: a tool stays in its block ---------------------------------
+
+    /// alpha and gamma in the first block, beta and delta in the second.
+    fn blocks(code: &str) -> usize {
+        usize::from(matches!(code, "beta" | "delta"))
+    }
+
+    /// An order saved before the blocks were fixed comes back split by block,
+    /// with nothing dropped, nothing re-enabled and each block's order kept.
+    #[test]
+    fn an_interleaved_stored_order_is_split_by_block_without_loss() {
+        let features = resolve(&[
+            record("delta", true),
+            record("gamma", false),
+            record("beta", true),
+            record("alpha", true),
+        ])
+        .in_blocks(blocks);
+
+        assert_eq!(codes(&features), ["gamma", "alpha", "delta", "beta"]);
+        assert!(!features.is_enabled("gamma"));
+        assert_eq!(
+            Features::resolve(Some(&features.record()), &KNOWN).in_blocks(blocks),
+            features,
+        );
+    }
+
+    #[test]
+    fn every_way_of_moving_a_tool_stops_at_its_blocks_edge() {
+        let grouped = || Features::resolve(None, &KNOWN).in_blocks(blocks);
+        assert_eq!(codes(&grouped()), ["alpha", "gamma", "beta", "delta"]);
+
+        let mut features = grouped();
+        assert!(!features.can_move("gamma", 1) && !features.move_by("gamma", 1));
+        assert!(!features.can_move("beta", -1) && !features.move_by("beta", -1));
+        assert!(features.can_move("gamma", -1));
+
+        // Dropped far outside its block, a tool lands at the nearer edge.
+        assert!(features.move_to("alpha", 99));
+        assert_eq!(codes(&features), ["gamma", "alpha", "beta", "delta"]);
+        assert!(features.move_before("delta", Some("gamma")));
+        assert_eq!(codes(&features), ["gamma", "alpha", "delta", "beta"]);
+        // The gap after the block's last tool is the one before the next block.
+        assert!(features.move_before("gamma", Some("delta")));
+        assert_eq!(codes(&features), ["alpha", "gamma", "delta", "beta"]);
     }
 
     // ---- the round trip ----------------------------------------------------

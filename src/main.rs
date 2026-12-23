@@ -481,7 +481,11 @@ fn window_options(tool: Option<&str>, cx: &App) -> WindowOptions {
         // itself. Merged into these options rather than replacing them with
         // `TitleBar::window_options()`, which would drop the saved geometry, the
         // display, the minimum size and the Linux icon below.
-        titlebar: Some(TitleBar::title_bar_options()),
+        // The library places the lights for its own, shorter bar.
+        titlebar: Some(TitlebarOptions {
+            traffic_light_position: Some(point(px(14.), px(13.))),
+            ..TitleBar::title_bar_options()
+        }),
         app_owns_titlebar_drag: true,
         // What a Linux desktop matches `assets/linux/dodo.desktop` against to
         // find the icon; inert on macOS and Windows. See `window_icon::APP_ID`

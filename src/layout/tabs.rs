@@ -134,9 +134,18 @@ impl Layout {
         marker: Option<impl IntoElement>,
         cx: &Context<Self>,
     ) -> Div {
-        let gap = self.drag.and_then(|drag| drag.gap);
+        // The line is drawn only on rows of the dragged tool's own block: over
+        // the row the gap precedes, or under the block's last row.
+        let gap = self
+            .drag
+            .filter(|drag| drag.view.group() == view.group())
+            .and_then(|drag| drag.gap);
+        let last_of_block = self
+            .visible_tools()
+            .nth(index + 1)
+            .is_none_or(|next| next.group() != view.group());
         let above = gap == Some(index);
-        let below = gap == Some(index + 1) && self.visible_tools().nth(index + 1).is_none();
+        let below = gap == Some(index + 1) && last_of_block;
         div()
             .relative()
             .w_full()
@@ -147,27 +156,33 @@ impl Layout {
                     .relative()
                     .w_full()
                     .child(draggable(button, view, cx.entity()))
-                    .children(marker),
+                    .children(marker)
+                    .when(above || below, |row| {
+                        row.child(
+                            div()
+                                .absolute()
+                                .w_full()
+                                .h_0p5()
+                                .bg(cx.theme().drag_border)
+                                .when(above, |line| line.top_0())
+                                .when(below, |line| line.bottom_0()),
+                        )
+                    }),
             )
-            .when(above || below, |row| {
-                row.child(
-                    div()
-                        .absolute()
-                        .w_full()
-                        .h_0p5()
-                        .bg(cx.theme().drag_border)
-                        .when(above, |line| line.top_0())
-                        .when(below, |line| line.bottom_0()),
-                )
-            })
     }
 }
 
 // Subscriptions belong to each new window. The input listener itself is an
 // app global, started only by input_method::load before the first window.
-fn observe_host<T: 'static>(tool: Option<&'static str>, window: &mut Window, cx: &Context<T>) {
+fn observe_host<T: 'static>(tool: Option<&'static str>, window: &mut Window, cx: &mut Context<T>) {
     cx.observe_window_bounds(window, move |_, window, cx| save_bounds(tool, window, cx))
         .detach();
+    // A window opened from the tray may have missed an OS appearance change.
+    crate::settings::follow_system(window.appearance(), cx);
+    cx.observe_window_appearance(window, |_, window, cx| {
+        crate::settings::follow_system(window.appearance(), cx);
+    })
+    .detach();
     #[cfg(target_os = "macos")]
     cx.observe_window_activation(window, |_, window, cx| {
         if window.is_window_active() {
@@ -308,8 +323,10 @@ pub(super) fn drag_events(root: Div, layout: Entity<Layout>) -> Div {
 }
 
 impl Layout {
+    /// The gap under the pointer, held inside the dragged tool's own block.
     fn rail_gap(&self, position: Point<Pixels>, window: &Window, cx: &mut App) -> Option<usize> {
         let main = self.main?;
+        let group = self.drag?.view.group();
         let local = if main == window.window_handle() {
             position
         } else {
@@ -338,10 +355,19 @@ impl Layout {
                     .is_some_and(|row| local.y >= row.center().y)
             })
             .count();
-        Some(index)
+        let first = self
+            .visible_tools()
+            .filter(|view| view.group() < group)
+            .count();
+        let end = self
+            .visible_tools()
+            .filter(|view| view.group() <= group)
+            .count();
+        Some(index.clamp(first, end))
     }
 
     fn release(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let gap = self.rail_gap(position, window, cx);
         let Some(drag) = self.drag.take() else {
             return;
         };
@@ -349,7 +375,7 @@ impl Layout {
         if drag.source != window.window_handle() || !cx.has_active_drag() {
             return;
         }
-        if let Some(index) = self.rail_gap(position, window, cx) {
+        if let Some(index) = gap {
             let next = self.visible_tools().nth(index).map(View::code);
             let in_place = self
                 .visible_tools()

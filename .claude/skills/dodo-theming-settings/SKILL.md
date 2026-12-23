@@ -6,7 +6,7 @@ description: How dodo's themes, font size, border radius and language switching 
 Two things own all of this: `src/settings/` (the Settings page and the app-level state it edits) and
 `crates/dodo-i18n/` (localization).
 
-**Everything on this page is persisted across restarts except one setting.** Theme, font size,
+**Everything on this page is persisted across restarts except one setting.** Theme family and mode, font size,
 border radius and language are saved to `session.json` — the captain asked for session restoration
 on 2026-08-06 — and re-applied by `settings::apply_session`, which `main` calls after
 `session::load` and **before the window opens**, so the first frame is already the user's theme
@@ -22,12 +22,12 @@ implementation detail, and a security default that silently stops resetting is e
 change nobody notices until it matters.
 
 **Two globals back this page, and a new setting has to pick one.** Appearance and language write to
-the `Session` global (`session.json`); the Quick navigation page is built by `settings.rs` but every
+the `Session` global (`session.json`); the Quick navigation page is built by `src/settings/` but every
 value on it lives in the `QuickNav` global (`quick-nav.json`), which predates session restoration
 and stays where it is. Either way the arrangement is the same and is the one to copy: a store behind
 a trait in a `services/` module, a versioned document that refuses a higher version, load and save
-on the background executor, coalesced writes, and a `SettingField` here whose closures read and
-write the global. Do **not** add storage to `settings.rs` itself; it has none and deliberately keeps
+on the background executor, coalesced writes, and a control here that reads and
+writes the global. Do **not** add storage to `src/settings/` itself; it has none and deliberately keeps
 none.
 
 **The Features page is the one that picks neither, and it is worth knowing why before copying it.**
@@ -44,9 +44,7 @@ open tool as one act. Three consequences, all of which bite:
   is inside the pane now, but the refresh stays because a global-backed control has no entity to
   notify at all. `Layout::tool_list_changed` does it; `QuickNav::edit` does the same for the
   same reason.
-- **A row is built by hand, not by `SettingField`.** A `SettingItem` is a label with a control beside
-  it and no way to reach the row, so it can carry a switch but not a drag handle, a drop target or a
-  position — and the position is the feature. `SettingItem::render` hands over the whole row instead.
+- **A row carries a drag handle, a drop target and a position**, so it is not `pages::row`.
   Reordering is gpui's own drag-and-drop (`on_drag` on the handle, `drag_over` + `on_drop` on the
   row — the primitives the library's dock tab bar uses) **plus** move-up/move-down buttons, which
   are the keyboard path a drag has none of. Ship both; the buttons are not a fallback.
@@ -56,12 +54,24 @@ it and `Layout::activate` swaps it back; `settings::open` is only the menu bar i
 inside the pane puts it inside the `Dodo` key context, so `Esc` in normal mode closes it (that is
 `Layout::leave_insert_mode`) and the pane's chords keep working while it is open.
 
-The rules themselves are nowhere near `settings.rs`: `session::models::features` is pure and holds
+**The page does not use the library's `Settings` panel.** `settings/view.rs` draws the left column
+(search field, section list) and `settings/pages.rs` has the parts a section is made of: `card`,
+`row`, `stacked_row` for a text field, and `segmented` for a single choice. Sizes there are the
+design's pixels passed through `scaled`, so the font size setting still scales them.
+
+The rules themselves are nowhere near `src/settings/`: `session::models::features` is pure and holds
 all of them, including the floor of one visible tool. Put a new rule there, not in the page.
 
 ## Themes
 
-Theme JSON is vendored verbatim from gpui-component's own `themes/` directory into
+**The setting is a family plus a mode** (Light, Dark, System), and `src/session/models/themes.rs`
+is the table: every family names a light and a dark registered theme. To offer a theme, add a row
+there and its card line in `appearance.rs`'s `tagline`; a test fails if either half is missing or is
+the wrong mode. System is live: `layout::tabs::observe_host` calls `settings::follow_system` from
+every window's appearance observer.
+
+Theme JSON is vendored from gpui-component's own `themes/` directory (plus dodo's own `dodo.json`
+and the "… Light" halves of Adventure Time, Alduin and Asciinema, which upstream does not have) into
 `assets/themes/*.json` and embedded by `src/assets.rs` (`rust-embed`, `#[include =
 "themes/**/*.json"]`). `Assets::themes()` iterates them; `settings::init` feeds each file to
 `ThemeRegistry::load_themes_from_str`.
@@ -74,26 +84,26 @@ back with a comment saying so.
 Three facts that bite:
 
 - **A file is a `ThemeSet`, not a theme.** Each JSON has a `name` for the set and a `themes: []`
-  array whose entries carry their own `name`. `src/settings.rs`'s `THEMES` const lists those
-  *inner* names, never file names. The 12 vendored files currently register **24** themes while
-  the dialog offers 16 — the rest are registered and selectable via `ThemeRegistry` but simply
-  not listed. Add a name to `THEMES` to expose one.
+  array whose entries carry their own `name`. `FAMILIES` lists those *inner* names, never file
+  names. A registered theme no family names ("Adventure") is simply not offered.
 - **`load_themes_from_str` silently skips a theme whose name is already registered**
   (`if !self.themes.contains_key(&theme.name)`). Duplicate names mean the first file loaded wins,
   with no error.
 - **"Default Light" / "Default Dark" are built in**, from the library's `default-theme.json`, not
   from `assets/themes/`. `theme::init` starts the app on Default Light.
 
-Applying a theme (`settings::set_theme`) reads the config out of the registry and calls
+Applying a theme (`appearance::apply_theme`) reads the config out of the registry and calls
 `Theme::apply_config`. That method also overwrites `font_size`, `radius` and `radius_lg` from
 whatever the theme file specifies, so dodo re-asserts the user's own font size and radius
-immediately afterwards. Keep that re-assert if you touch `set_theme`.
+immediately afterwards. Keep that re-assert if you touch it. It also
+fills in `sidebar_foreground` from `muted_foreground` where a theme leaves it out: the library falls
+back to the full foreground, and the chrome's quiet text and idle rail icons are drawn in it.
 
 ## Font size, radius, and why changes are live
 
 Appearance settings deliberately have **no state struct of dodo's own**. `font_size`, `radius`,
 `radius_lg` and every colour are public fields on the library's global `gpui_component::Theme`,
-which the whole app already renders from. The dialog writes the global and repaints:
+which the whole app already renders from. The page writes the global and repaints:
 
 ```rust
 fn set_font_size(size: f32, cx: &mut App) {
@@ -105,19 +115,22 @@ fn set_font_size(size: f32, cx: &mut App) {
 That is the entire "apply live" mechanism — `Theme::global_mut` + `cx.refresh_windows()`. There
 is no observer, no event, and nothing to subscribe to.
 
+The bundled fonts (`assets/fonts`, Plus Jakarta Sans and JetBrains Mono) are registered once in
+`settings::init`, which then names them in `Theme::font_family` / `mono_font_family`. Only the
+weights in that directory exist: a weight dodo does not ship is drawn with the nearest one.
+
 `Theme::font_size` scales the *whole* UI, not just body text: `Root::render` calls
 `window.set_rem_size(cx.theme().font_size)`, so every rem-based dimension in every widget
 follows it.
 
-`radius_lg` (dialogs, notifications, popovers) is a separate field from `radius`. dodo sets both
-to the same value so that picking 0px squares off overlays too; set only `radius` and dialogs
+`radius_lg` (dialogs, notifications, popovers) is a separate field from `radius`. dodo derives
+it from `radius` so that picking 0px squares off overlays too; set only `radius` and dialogs
 stay rounded while buttons go square.
 
-A new appearance setting is therefore: a `SettingField` whose getter reads `Theme::global(cx)`
-and whose setter writes `Theme::global_mut(cx)` then calls `cx.refresh_windows()`. See
-`gpui-component-recipes` for the `SettingField` / `SettingPage` API and its search-keyword
-gotcha. Dropdown *values* are stable identifiers (`"en"`, `"16"`), never localized labels, so a
-stored choice does not change meaning when the language does.
+A new appearance setting is therefore: a `pages::row` whose control reads `Theme::global(cx)` and
+writes `Theme::global_mut(cx)` then calls `cx.refresh_windows()`, plus a `Setting` variant in
+`search.rs` so the search field finds it. Stored values are stable identifiers, never localized
+labels, so a stored choice does not change meaning when the language does.
 
 ## Localization
 

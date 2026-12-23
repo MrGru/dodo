@@ -11,6 +11,7 @@ use std::borrow::Cow;
 #[folder = "./assets"]
 #[include = "icons/**/*.svg"]
 #[include = "themes/**/*.json"]
+#[include = "fonts/**/*.ttf"]
 pub struct Assets;
 
 impl AssetSource for Assets {
@@ -34,6 +35,15 @@ impl AssetSource for Assets {
 }
 
 impl Assets {
+    /// The bundled font files under `assets/fonts`: the UI face and the
+    /// monospaced one, in the weights dodo draws.
+    pub fn fonts() -> Vec<Cow<'static, [u8]>> {
+        Self::iter()
+            .filter(|path| path.starts_with("fonts/"))
+            .filter_map(|path| Self::get(&path).map(|file| file.data))
+            .collect()
+    }
+
     /// The vendored theme files under `assets/themes`, as raw JSON.
     ///
     /// Each file is a `ThemeSet` (one or more named themes); see

@@ -7,30 +7,51 @@ use super::Text;
 pub(crate) fn text(text: Text) -> Cow<'static, str> {
     match text {
         Text::Settings => "Cài đặt".into(),
-        Text::General => "Chung".into(),
+        Text::General => "Chung & Khởi động".into(),
+        Text::GeneralDescription => "Ngôn ngữ, an toàn kịch bản và việc cần làm khi đăng nhập.".into(),
         Text::Appearance => "Giao diện".into(),
+        Text::AppearanceDescription => "Tuỳ chỉnh màu sắc, độ bo góc và cỡ chữ cho mọi công cụ.".into(),
         Text::Language => "Ngôn ngữ".into(),
         Text::LanguageDescription => {
                 "Ngôn ngữ dùng cho các nhãn của ứng dụng.".into()
             }
         Text::Theme => "Chủ đề".into(),
-        Text::ThemeDark => "Tối".into(),
+        Text::ThemeMode => "Sáng hoặc tối".into(),
         Text::ThemeLight => "Sáng".into(),
-        Text::ThemeDescription => "Bảng màu của toàn bộ ứng dụng.".into(),
-        Text::FontSize => "Cỡ chữ".into(),
+        Text::ThemeDark => "Tối".into(),
+        Text::ThemeSystem => "Hệ thống".into(),
+        Text::TaglineDodo => "Obsidian & Porcelain".into(),
+        Text::TaglineDefault => "Xám trung tính".into(),
+        Text::TaglineAyu => "Trong trẻo, ấm".into(),
+        Text::TaglineCatppuccinFrappe => "Pastel dịu".into(),
+        Text::TaglineCatppuccinMacchiato => "Pastel đậm hơn".into(),
+        Text::TaglineCatppuccinMocha => "Pastel tối nhất".into(),
+        Text::TaglineEverforest => "Xanh lá dịu".into(),
+        Text::TaglineFlexoki => "Màu giấy và mực".into(),
+        Text::TaglineGruvbox => "Hoài cổ, ấm".into(),
+        Text::TaglineHybrid => "Tương phản nhẹ".into(),
+        Text::TaglineMacosClassic => "Xám hệ thống".into(),
+        Text::TaglineMellifluous => "Êm và đều".into(),
+        Text::TaglineMolokai => "Điểm nhấn rực rỡ".into(),
+        Text::TaglineAdventureTime => "Chàm tinh nghịch".into(),
+        Text::TaglineAlduin => "Màu đất đá".into(),
+        Text::TaglineAsciinema => "Xanh lơ terminal".into(),
+        Text::FontSize => "Cỡ chữ cơ bản".into(),
         Text::FontSizeDescription => {
-                "Cỡ chữ cơ bản của ứng dụng.".into()
+                "Giao diện dùng Plus Jakarta Sans · Mã dùng JetBrains Mono".into()
             }
         Text::BorderRadius => "Bo góc".into(),
         Text::BorderRadiusDescription => {
-                "Độ bo góc của nút, ô nhập và khung.".into()
+                "Độ bo hài hoà cho khung và các điều khiển".into()
             }
-        Text::Large => "Lớn".into(),
-        Text::Medium => "Vừa".into(),
-        Text::Small => "Nhỏ".into(),
-        Text::SearchSettingsPlaceholder => {
-                "Tìm cài đặt, rồi nhấn Enter để chuyển tới".into()
-            }
+        Text::RadiusSquare => "Vuông".into(),
+        Text::RadiusSharp => "Sắc".into(),
+        Text::RadiusSoft => "Mềm".into(),
+        Text::RadiusPlush => "Tròn".into(),
+        Text::SettingsStatus { theme, radius } => {
+            format!("Cài đặt · Chủ đề {theme} · Bo góc {radius}").into()
+        }
+        Text::SearchSettingsPlaceholder => "Tìm cài đặt…".into(),
         Text::NoSettingsMatch => {
                 "Không có cài đặt nào khớp với tìm kiếm đó.".into()
             }
@@ -53,6 +74,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::NewVersion(version) => format!("Phiên bản mới: v{version}").into(),
         Text::DatabaseTitle => "Cơ sở dữ liệu".into(),
         Text::QuickNavigation => "Điều hướng nhanh".into(),
+        Text::QuickNavigationDescription => "Đưa nội dung bạn dán tới công cụ đọc được nó.".into(),
         Text::QuickNavEnabled => "Dán để điều hướng".into(),
         Text::QuickNavEnabledDescription => {
                 "Khi không có ô nhập nào đang được chọn, Cmd+V, Ctrl+V hoặc p sẽ đọc bảng nhớ tạm \
@@ -72,10 +94,10 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
             }
         Text::QuickNavStorageProblem => "Cài đặt đã lưu".into(),
         Text::SessionStorageProblem => "Phiên đã lưu".into(),
-        Text::Features => "Tính năng".into(),
+        Text::Features => "Thanh bên & Tính năng".into(),
         Text::FeaturesDescription => {
-                "Chọn những công cụ hiện trong thanh bên và thứ tự của chúng. Kéo một dòng bằng \
-                 tay cầm, hoặc dùng các mũi tên."
+                "Ẩn những công cụ bạn không dùng. Kéo một dòng bằng tay cầm, hoặc dùng các mũi \
+                 tên, để sắp xếp lại trong nhóm của nó."
                     .into()
             }
         Text::FeatureShowInSidebar => "Hiện trong thanh bên".into(),
@@ -94,7 +116,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::GroupInfraData => "Hạ tầng & Dữ liệu".into(),
         Text::GroupVisual => "Trực quan".into(),
         Text::GroupUtilities => "Tiện ích".into(),
-        Text::OmnibarPlaceholder => "Chuyển công cụ hoặc dán JSON, JWT, cURL, DB URI…".into(),
+        Text::SpotlightPlaceholder => "Chuyển công cụ hoặc dán JSON, JWT, cURL, DB URI…".into(),
         Text::ExpandSidebar => "Mở rộng thanh bên".into(),
         Text::CollapseSidebar => "Thu gọn thanh bên".into(),
         Text::SwitchToLightTheme => "Chuyển sang giao diện sáng".into(),

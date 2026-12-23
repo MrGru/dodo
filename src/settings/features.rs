@@ -1,15 +1,16 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::setting::{SettingGroup, SettingItem, SettingPage};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::pages::{card, highlighted, scaled};
+use super::search::Setting;
 use crate::app_icon::AppIcon;
 use crate::i18n::{Str, shell, t};
 use crate::layout::Layout;
-use crate::session::models::features::FeatureError;
+use crate::session::models::features::{FeatureError, Features};
 use crate::tools::View;
 
 /// Height of one row on the Features page.
@@ -20,60 +21,51 @@ use crate::tools::View;
 /// edits.
 const FEATURE_ROW_HEIGHT: Pixels = px(34.);
 
-/// The Features page: one row per tool, in the sidebar's own order.
+/// The Features section: every tool under its block's name, in the sidebar's
+/// own order.
 ///
-/// **One custom element for the whole list, not one [`SettingItem`] per tool.**
-/// A `SettingItem` is a label with a control beside it and no way to reach the
-/// row itself, so it can carry a switch but not a drag handle, a drop target or
-/// a position — and the position is the feature. [`SettingItem::render`] hands
-/// over the whole row instead.
-///
-/// The state it edits is `Layout`'s rather than a global's, which is the other
-/// reason this page cannot use [`SettingField`]: those are get/set closure pairs
-/// over `&App`/`&mut App`, and the two side effects that must follow every
-/// change — persisting the list, and moving the pane off a tool that is no
-/// longer listed — belong to the pane. [`Layout::set_tool_enabled`] and
-/// [`Layout::move_tool`] are the seam.
-pub(super) fn features_page(layout: &WeakEntity<Layout>, cx: &App) -> SettingPage {
-    let title = t(shell::Text::Features, cx);
-    let layout = layout.clone();
-
-    SettingPage::new(title.clone())
-        .icon(AppIcon::Layers)
-        .resettable(false)
-        .description(t(shell::Text::FeaturesDescription, cx))
-        .group(
-            SettingGroup::new().item(
-                SettingItem::render(move |_, _, cx| feature_list(&layout, cx))
-                    .keywords([title.clone()]),
-            ),
-        )
-}
-
-/// The rows. The page header carries the description.
-fn feature_list(layout: &WeakEntity<Layout>, cx: &mut App) -> AnyElement {
+/// The state it edits is `Layout`'s rather than a global's: the two side
+/// effects that must follow every change — persisting the list, and moving the
+/// pane off a tool that is no longer listed — belong to the pane.
+/// [`Layout::set_tool_enabled`] and [`Layout::move_tool`] are the seam.
+pub(super) fn section(layout: &WeakEntity<Layout>, highlight: Option<Setting>, cx: &App) -> Div {
     let Some(pane) = layout.upgrade() else {
-        return div().into_any_element();
+        return div();
     };
-    let features = pane.read(cx).features().clone();
-    let rows: Vec<AnyElement> = features
-        .all()
-        .iter()
-        .enumerate()
-        .map(|(ix, feature)| {
-            feature_row(
-                layout,
-                feature.code,
-                ix,
-                features.all().len(),
-                feature.enabled,
-                !features.can_toggle(feature.code),
-                cx,
-            )
+    let features = pane.read(cx).features();
+    let mut block = None;
+    card(cx)
+        .gap_1()
+        .when(highlight == Some(Setting::Features), |this| {
+            highlighted(this, cx)
         })
-        .collect();
-
-    v_flex().w_full().gap_1().children(rows).into_any_element()
+        .children(
+            features
+                .all()
+                .iter()
+                .enumerate()
+                .filter_map(|(ix, feature)| {
+                    let view = View::lookup(feature.code)?;
+                    let starts_block = block.replace(view.group()) != Some(view.group());
+                    Some(
+                        v_flex()
+                            .w_full()
+                            .when(starts_block, |this| {
+                                this.child(
+                                    div()
+                                        .px_1()
+                                        .pb_1()
+                                        .when(ix > 0, |this| this.pt_2())
+                                        .text_size(scaled(10.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(cx.theme().sidebar_foreground)
+                                        .child(t(view.group().title(), cx).to_uppercase()),
+                                )
+                            })
+                            .child(feature_row(layout, view, ix, features, cx)),
+                    )
+                }),
+        )
 }
 
 /// One tool's row: the handle, the tool, the two move buttons, the switch.
@@ -88,20 +80,16 @@ fn feature_list(layout: &WeakEntity<Layout>, cx: &mut App) -> AnyElement {
 /// [`Layout::set_tool_enabled`] enforces it whatever the control does — but a
 /// control that visibly cannot be pressed, next to a sentence saying why,
 /// explains itself before the user is puzzled rather than after.
-#[allow(clippy::too_many_arguments)]
 fn feature_row(
     layout: &WeakEntity<Layout>,
-    code: &'static str,
+    view: View,
     ix: usize,
-    count: usize,
-    enabled: bool,
-    locked: bool,
-    cx: &mut App,
+    features: &Features,
+    cx: &App,
 ) -> AnyElement {
-    let Some(view) = View::lookup(code) else {
-        // Unreachable: every code here came out of `View::codes`.
-        return div().into_any_element();
-    };
+    let code = view.code();
+    let enabled = features.is_enabled(code);
+    let locked = !features.can_toggle(code);
     let title = t(view.title(), cx);
 
     h_flex()
@@ -116,6 +104,12 @@ fn feature_row(
         .border_color(cx.theme().transparent)
         // The drop half of the drag. `drag_over` draws the row the tool would
         // land on, so the gesture says where it is going before it is let go.
+        // A row of another block takes no drop: a tool stays in its own.
+        .can_drop(move |drag, _, _| {
+            drag.downcast_ref::<DragTool>()
+                .and_then(|drag| View::lookup(drag.code))
+                .is_some_and(|dragged| dragged.group() == view.group())
+        })
         .drag_over::<DragTool>(|this, _, _, cx| {
             this.border_color(cx.theme().drag_border)
                 .bg(cx.theme().accent.opacity(0.4))
@@ -150,13 +144,20 @@ fn feature_row(
                 )
                 .child(AppIcon::GripVertical.view())
         })
-        .child(div().flex_shrink_0().child(view.icon().view()))
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_color(cx.theme().sidebar_foreground)
+                .child(view.icon().view()),
+        )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .truncate()
                 .whitespace_nowrap()
+                .text_size(scaled(12.5))
+                .font_weight(FontWeight::MEDIUM)
                 .child(title),
         )
         .when(locked, |this| {
@@ -175,7 +176,7 @@ fn feature_row(
             AppIcon::ArrowUp,
             shell::Text::FeatureMoveUp.into(),
             -1,
-            ix == 0,
+            !features.can_move(code, -1),
             cx,
         ))
         .child(move_button(
@@ -185,7 +186,7 @@ fn feature_row(
             AppIcon::ArrowDown,
             shell::Text::FeatureMoveDown.into(),
             1,
-            ix + 1 >= count,
+            !features.can_move(code, 1),
             cx,
         ))
         .child(
@@ -217,16 +218,10 @@ fn feature_row(
 /// through this page — a drag has no keyboard equivalent, and the sidebar it
 /// edits is keyboard-navigable.
 ///
-/// **The keyboard activation here is Space, not Enter, and that is not a
-/// choice.** `Button` is a tab stop by default and gpui synthesizes a click from
-/// either key on a focused element — but `Dialog` binds `enter` to
-/// `ConfirmDialog` in its own key context, whose default `on_ok` returns `true`
-/// and closes the card. That is how every control in this dialog has always
-/// behaved, so it is not this page's to change; Space is the conventional
-/// button key and it reaches the button. A disabled button is not a tab stop
-/// (`Button::render` only calls `track_focus` when it is enabled), so Tab skips
-/// the top row's Up and the bottom row's Down rather than landing on a control
-/// that does nothing.
+/// A disabled button is not a tab stop (`Button::render` only calls
+/// `track_focus` when it is enabled), so Tab skips the Up of a block's first
+/// row and the Down of its last rather than landing on a control that does
+/// nothing.
 #[allow(clippy::too_many_arguments)]
 fn move_button(
     layout: &WeakEntity<Layout>,

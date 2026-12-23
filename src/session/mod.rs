@@ -92,6 +92,7 @@ use gpui_kit::{
 use crate::i18n::Str;
 use crate::session::models::document::{SessionDocument, ToolRecord, WindowMode, WindowRecord};
 use crate::session::models::geometry;
+use crate::session::models::themes::{Family, Mode};
 use crate::session::services::session_store::{DiskSessionStore, SessionStore, SessionStoreError};
 
 /// How long a change waits before it is written.
@@ -143,8 +144,14 @@ impl Session {
         Self::read(cx, |document| document.appearance.language.clone())
     }
 
-    pub fn theme(cx: &App) -> Option<String> {
-        Self::read(cx, |document| document.appearance.theme.clone())
+    /// The theme family in force; the default one when none was chosen.
+    pub fn theme_family(cx: &App) -> Family {
+        let code = Self::read(cx, |document| document.appearance.theme_family.clone());
+        Family::from_code(code.as_deref())
+    }
+
+    pub fn theme_mode(cx: &App) -> Mode {
+        Self::read(cx, |document| document.appearance.theme_mode).unwrap_or_default()
     }
 
     pub fn font_size(cx: &App) -> Option<f32> {
@@ -251,9 +258,14 @@ impl Session {
         Self::edit(cx, |document| document.appearance.language = Some(code));
     }
 
-    pub fn set_theme(name: impl Into<String>, cx: &mut App) {
-        let name = name.into();
-        Self::edit(cx, |document| document.appearance.theme = Some(name));
+    pub fn set_theme_family(family: Family, cx: &mut App) {
+        Self::edit(cx, |document| {
+            document.appearance.theme_family = Some(family.code.to_owned());
+        });
+    }
+
+    pub fn set_theme_mode(mode: Mode, cx: &mut App) {
+        Self::edit(cx, |document| document.appearance.theme_mode = Some(mode));
     }
 
     pub fn set_font_size(size: f32, cx: &mut App) {
@@ -509,6 +521,7 @@ mod tests {
 
     use super::{SAVE_DELAY, Session, flush_on_quit};
     use crate::session::models::document::{SessionDocument, ToolRecord, WindowMode, WindowRecord};
+    use crate::session::models::themes::Mode;
     use crate::session::services::session_store::{
         InMemorySessionStore, SessionStore as _, SessionStoreError,
     };
@@ -539,13 +552,13 @@ mod tests {
     fn a_change_reaches_the_store_once_the_delay_has_passed(cx: &mut TestAppContext) {
         let store = install(cx, Ok(SessionDocument::new()));
 
-        cx.update(|cx| Session::set_theme("Ayu Dark", cx));
+        cx.update(|cx| Session::set_theme_mode(Mode::Dark, cx));
         assert_eq!(store.writes(), 0, "nothing may be written on the spot");
 
         settle(cx);
         assert_eq!(
-            store.load().expect("loads").appearance.theme.as_deref(),
-            Some("Ayu Dark"),
+            store.load().expect("loads").appearance.theme_mode,
+            Some(Mode::Dark),
         );
     }
 
@@ -579,7 +592,7 @@ mod tests {
         );
 
         cx.update(|cx| {
-            Session::set_theme("Ayu Dark", cx);
+            Session::set_theme_mode(Mode::Dark, cx);
             Session::set_font_size(18., cx);
         });
         settle(cx);

@@ -64,7 +64,7 @@ unknown keys from older releases are ignored and disappear on the next save.
 
 "Nothing is persisted across restarts" is obsolete, and any doc still saying it is stale rather than
 describing a decision. The captain asked for session restoration on **2026-08-06**, and
-`src/session/mod.rs` is the authority: theme, font size, border radius, language, the window's
+`src/session/mod.rs` is the authority: theme family and mode, font size, border radius, language, the window's
 rectangle **and mode**, the open tool, the sidebar's collapsed state, and which tools the sidebar
 lists at all and in what order.
 
@@ -79,9 +79,9 @@ else's collection file, not a preference, and its approvals are persisted per sc
 Four things about the file are decisions rather than details, and each is documented where it is
 enforced:
 
-- **Every field is an `Option` and absent means *never chosen*.** Writing `"Default Light"` into a
+- **Every field is an `Option` and absent means *never chosen*.** Writing `"dark"` into a
   fresh file merely because that was on screen would freeze system-appearance following for everyone
-  who never opened the dialog. `src/session/models/document.rs` states it.
+  who never opened Settings. `src/session/models/document.rs` states it.
 - **Restoring window geometry opts out of gpui's own placement care.** `Window::new` only cascades
   and clamps in `default_bounds`, the branch it takes when `window_bounds` is `None`, so a supplied
   rectangle goes to the platform unexamined. `src/session/models/geometry.rs` is the replacement and
@@ -90,17 +90,23 @@ enforced:
   say which monitor it meant: every coordinate the pinned gpui reports there is display-*local*
   (`MacDisplay::bounds` returns `(0, 0)` for every display). `models::document::WindowRecord` names
   the four functions that prove it. Do not "simplify" that pairing away.
-- **The schema is at version 3.** The Features list took it to 2 and the historical tray language
-  field to 3, both for the same reason: an older build would have read the file, dropped the new key
-  and written it back pruned.
+- **The schema is at version 5.** The Features list took it to 2, the historical tray language field
+  to 3 and the detached tool windows to 4, all for the same reason: an older build would have read
+  the file, dropped the new key and written it back pruned. Version 5 split the single theme name
+  into a family and a mode, and is the one bump with a **migration**: `parse_document` turns an
+  older file's name into the pair that shows the same theme (`src/session/models/themes.rs`), and
+  an older file with no name into Default + Light, which is what those builds were showing. Only a
+  version-5 file with the keys absent is a fresh install.
 
 ## The Features list
 
 The Features settings page is why `View::ALL` is no longer the sidebar's order. The captain asked on
 2026-08-06 for per-tool on/off plus drag reordering, persisted. `src/session/models/features.rs` is
 the authority and is **pure**, so every rule is a unit test rather than something found by looking
-at the app — read it there. Four of its consequences reach outside that file:
+at the app — read it there. Five of its consequences reach outside that file:
 
+- The order is kept **within each of the sidebar's three blocks**; the blocks themselves never move.
+  An older file that interleaved them loads whole, sorted by block.
 - A stored entry naming a tool this build lacks is **dropped**; a tool the file never names comes
   back **beside its default neighbour**, enabled.
 - **At least one tool always stays visible**, enforced in the model and drawn as a disabled switch
@@ -115,5 +121,4 @@ at the app — read it there. Four of its consequences reach outside that file:
   `src/tools.rs` and exhaustive over `Detector` by the compiler — is the single mapping both
   `apply_route` and `allowed_detectors` read.
 
-`settings::features_page` builds its rows by hand because a `SettingItem` cannot carry a position;
-`dodo-theming-settings` owns why, and the mechanics of the page.
+`dodo-theming-settings` owns the mechanics of the page that edits it.

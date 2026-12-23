@@ -60,7 +60,7 @@ Format, minify, sort keys, and validate JSON as you type, with syntax highlighti
 
 ![JSON Formatter](docs/screenshots/json-formatter.png)
 
-### Encoder / Decoder
+### Encoder / JWT
 
 Encode and decode Base64, URL, and Hex data as you type, plus inspect a JWT: its colour-coded parts, header, payload and expiry.
 

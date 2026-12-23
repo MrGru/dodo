@@ -2,7 +2,7 @@
 //!
 //! There is deliberately no settings struct of our own for appearance: font
 //! size, border radius and colours all live on `gpui_kit::component::Theme`, which
-//! is already a global the whole app renders from, so the dialog reads and
+//! is already a global the whole app renders from, so the page reads and
 //! writes that directly and every change is live. Language is the one setting
 //! with no home in `Theme`; it lives in [`crate::i18n::Language`].
 //!
@@ -16,30 +16,27 @@
 //! the gate in front of running code that arrived inside someone else's
 //! collection file, not a preference about how the app looks. The *approvals*
 //! it collects are persisted, per script, in `script-consent.json`, which is
-//! the right granularity for that memory. [`general::run_scripts_field`] says the same
+//! the right granularity for that memory. `general::run_scripts_control` says the same
 //! thing at the control; [`crate::session`]'s module doc argues it.
 //!
-//! The page is [`view::SettingsView`]: a quick-navigation search box above the
-//! library's own settings panel. Typing fuzzy-matches every setting and picking
-//! a result jumps to it.
+//! The page is [`view::SettingsView`]: a left column with the search field and
+//! the section list, and the open section beside it, held to a readable width.
+//! Typing fuzzy-matches every setting and picking a result jumps to it. The
+//! library's own settings panel is not used: its sidebar cannot hold a search
+//! field of ours, and its groups cannot be the design's one bordered card.
+//! [`pages`] has the parts each section is drawn from instead.
 //!
-//! **It is a page of the main pane, not a dialog.** It was a 760px modal, which
-//! clipped its own rows (see [`quick_nav::pattern_field`]) and could not grow
-//! with the window; `Layout` now swaps the pane to it ([`open`],
-//! `Layout::show_settings`) and back again when a tool is chosen. Each page
-//! names itself once — the page header — and its groups carry no second copy
-//! of that title, so neither the panel nor its sidebar repeats a heading.
+//! **It is a page of the main pane, not a dialog.** `Layout` swaps the pane to
+//! it ([`open`], `Layout::show_settings`) and back again when a tool is chosen.
 //!
 //! # One page here is not a setting but an editor
 //!
 //! **Features** — which tools the sidebar lists and in what order, asked for on
 //! 2026-08-06 — is the one page whose state is not a global. It edits `Layout`,
 //! because switching a tool off has to move the main pane off it, and that is
-//! the pane's business rather than a preference's. [`features::features_page`] carries the
-//! consequences: a hand-built row instead of a [`gpui_kit::component::setting::SettingField`], a weak handle
-//! to the pane instead of a `&mut App` closure pair, and the reorder rules
-//! themselves nowhere near here — they are pure data in
-//! [`crate::session::models::features`].
+//! the pane's business rather than a preference's. [`features::section`] holds a
+//! weak handle to the pane, and the reorder rules themselves are nowhere near
+//! here — they are pure data in [`crate::session::models::features`].
 
 mod appearance;
 mod features;
@@ -52,40 +49,56 @@ mod view;
 #[cfg(test)]
 mod tests;
 
-use gpui_kit::component::ThemeRegistry;
+use gpui_kit::component::{Theme, ThemeRegistry};
 use gpui_kit::*;
 
 use self::view::SettingsView;
 use crate::assets::Assets;
 use crate::layout::Layout;
-pub use appearance::{apply_session, toggle_theme};
-
-/// Width of the settings panel's own sidebar. Each setting row is the pane's
-/// width less this and the page's own `px_4`;
-/// `tests::row_layout::a_pattern_row_stays_inside_the_pane` does that
-/// arithmetic against a real frame — see [`quick_nav::pattern_field`] for why
-/// it matters.
-const SIDEBAR_WIDTH: Pixels = px(200.);
+pub use appearance::{apply_session, follow_system, status_text, toggle_theme};
 
 /// Key context of the search box. Escape has to be bound *tighter* than the
 /// text input's own Escape, which propagates all the way to the pane's
 /// leave-insert-mode — see [`view::SettingsView::dismiss_results`].
 const SEARCH_CONTEXT: &str = "SettingsSearch";
 
-actions!(dodo, [DismissSettingsResults]);
+/// The bundled families (`assets/fonts`), by the name in the font files.
+const UI_FONT: &str = "Plus Jakarta Sans";
+const MONO_FONT: &str = "JetBrains Mono";
 
-/// Registers the vendored themes with the library's [`ThemeRegistry`], and the
-/// one key binding the search box needs.
+actions!(
+    dodo,
+    [
+        DismissSettingsResults,
+        NextSettingsResult,
+        PreviousSettingsResult
+    ]
+);
+
+/// Registers the bundled fonts, the vendored themes with the library's
+/// [`ThemeRegistry`], and the key bindings the search box needs.
 ///
 /// Must run after `gpui_kit::component::init`, which creates the registry and binds
 /// the library's own keys — Escape resolves by depth first and registration
 /// order second, so ours has to be registered last to win the tie.
 pub fn init(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new(
-        "escape",
-        DismissSettingsResults,
-        Some(&format!("{SEARCH_CONTEXT} > Input")),
-    )]);
+    let context = format!("{SEARCH_CONTEXT} > Input");
+    cx.bind_keys([
+        KeyBinding::new("escape", DismissSettingsResults, Some(&context)),
+        KeyBinding::new("down", NextSettingsResult, Some(&context)),
+        KeyBinding::new("up", PreviousSettingsResult, Some(&context)),
+    ]);
+
+    // The families are named only once they exist: text in a family the text
+    // system does not have falls back glyph by glyph, or not at all.
+    match cx.text_system().add_fonts(Assets::fonts()) {
+        Ok(()) => {
+            let theme = Theme::global_mut(cx);
+            theme.font_family = UI_FONT.into();
+            theme.mono_font_family = MONO_FONT.into();
+        }
+        Err(error) => eprintln!("failed to load the bundled fonts: {error}"),
+    }
 
     let themes: Vec<_> = Assets::themes().collect();
     let registry = ThemeRegistry::global_mut(cx);

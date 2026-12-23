@@ -43,6 +43,7 @@ use serde_json::Value;
 use crate::i18n::{Str, session};
 use crate::paths::data_dir;
 use crate::session::models::document::{SCHEMA_VERSION, SessionDocument};
+use crate::session::models::themes;
 
 /// Why the session could not be read or written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,6 +99,13 @@ pub fn parse_document(bytes: &[u8]) -> Result<SessionDocument, SessionStoreError
 
     let mut document: SessionDocument =
         serde_json::from_value(value).map_err(|err| SessionStoreError::Io(err.to_string()))?;
+
+    if version < 5 {
+        let (family, mode) = themes::migrate(document.appearance.theme.as_deref());
+        document.appearance.theme_family = Some(family.to_owned());
+        document.appearance.theme_mode = Some(mode);
+    }
+    document.appearance.theme = None;
 
     // **Upgrade in memory, so the next write carries this build's version.**
     // Without this the field is whatever the file said, and dodo writes it
@@ -219,6 +227,7 @@ mod tests {
     use crate::session::models::document::{
         SCHEMA_VERSION, SessionDocument, ToolRecord, WindowMode, WindowRecord,
     };
+    use crate::session::models::themes::Mode;
 
     fn temp_path() -> PathBuf {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -232,7 +241,8 @@ mod tests {
     fn saved() -> SessionDocument {
         let mut document = SessionDocument::new();
         document.appearance.language = Some("vi".to_owned());
-        document.appearance.theme = Some("Ayu Dark".to_owned());
+        document.appearance.theme_family = Some("ayu".to_owned());
+        document.appearance.theme_mode = Some(Mode::Dark);
         document.appearance.font_size = Some(18.);
         document.appearance.border_radius = Some(0.);
         document.window = Some(WindowRecord {
@@ -313,7 +323,8 @@ mod tests {
         )
         .expect("a version-1 file is readable");
 
-        assert_eq!(document.appearance.theme.as_deref(), Some("Ayu Dark"));
+        assert_eq!(document.appearance.theme_family.as_deref(), Some("ayu"));
+        assert_eq!(document.appearance.theme_mode, Some(Mode::Dark));
         assert_eq!(document.workspace.active_tool.as_deref(), Some("docker"));
         assert_eq!(
             document.workspace.tools, None,
@@ -338,11 +349,27 @@ mod tests {
             document.version, SCHEMA_VERSION,
             "a document read from an older file must be saved back as this schema"
         );
-        assert_eq!(
-            document.appearance.theme.as_deref(),
-            Some("Ayu Dark"),
-            "upgrading the version must not disturb anything else"
-        );
+        assert_eq!(document.appearance.theme_family.as_deref(), Some("ayu"));
+        assert_eq!(document.appearance.theme_mode, Some(Mode::Dark));
+
+        // Republished under the new keys, and read back the same.
+        let written = serde_json::to_string(&document).expect("serializes");
+        assert!(!written.contains(r#""theme":"#), "{written}");
+        assert_eq!(parse_document(written.as_bytes()), Ok(document));
+    }
+
+    /// An older file that never chose a theme was showing Default Light, and
+    /// still does. Only a file of this schema can mean "never chosen" by an
+    /// absent key: that is a fresh install, on dodo's own theme.
+    #[test]
+    fn only_a_fresh_install_gets_the_new_default_theme() {
+        let old = parse_document(br#"{"version":4,"appearance":{}}"#).expect("reads");
+        assert_eq!(old.appearance.theme_family.as_deref(), Some("default"));
+        assert_eq!(old.appearance.theme_mode, Some(Mode::Light));
+
+        let new = parse_document(br#"{"version":5,"appearance":{}}"#).expect("reads");
+        assert_eq!(new.appearance.theme_family, None);
+        assert_eq!(new.appearance.theme_mode, None);
     }
 
     #[test]

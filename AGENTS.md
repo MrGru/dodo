@@ -3,7 +3,7 @@
 `dodo` is a Rust desktop app: a single window with a collapsible sidebar, where each sidebar entry
 swaps the main pane to a self-contained developer tool (JSON formatter, Encoder/Decoder, API
 Explorer, Docker, Database Explorer, Cleaner, Diagram, Mermaid, and on macOS and Windows an Input
-method) plus, in the sidebar footer, a Settings dialog and a **Check for updates** dialog. It is
+method) plus, in the sidebar footer, a Settings page and a **Check for updates** dialog. It is
 built on GPUI (Zed's UI framework) and the `gpui-component` widget library, both pulled from git
 and pinned only by `Cargo.lock`. `README.md` is the user-facing description and `Cargo.toml` names
 the exact dependency sources.

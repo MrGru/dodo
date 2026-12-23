@@ -7,36 +7,55 @@ use super::Text;
 pub(crate) fn text(text: Text) -> Cow<'static, str> {
     match text {
         Text::Settings => "Settings".into(),
-        Text::General => "General".into(),
+        Text::General => "General & Startup".into(),
+        Text::GeneralDescription => "Language, script safety and what happens at sign-in.".into(),
         Text::Appearance => "Appearance".into(),
+        Text::AppearanceDescription => "Personalize colour, corner geometry and text size across every tool.".into(),
         Text::Language => "Language".into(),
         Text::LanguageDescription => {
                 "The language used for the app's own labels.".into()
             }
         Text::Theme => "Theme".into(),
-        Text::ThemeDark => "Dark".into(),
+        Text::ThemeMode => "Light or dark".into(),
         Text::ThemeLight => "Light".into(),
-        Text::ThemeDescription => {
-                "The colour scheme of the whole app.".into()
-            }
-        Text::FontSize => "Font size".into(),
-        Text::FontSizeDescription => "The base text size of the app.".into(),
-        Text::BorderRadius => "Border radius".into(),
+        Text::ThemeDark => "Dark".into(),
+        Text::ThemeSystem => "System".into(),
+        Text::TaglineDodo => "Obsidian & Porcelain".into(),
+        Text::TaglineDefault => "Neutral grays".into(),
+        Text::TaglineAyu => "Crisp and warm".into(),
+        Text::TaglineCatppuccinFrappe => "Muted pastels".into(),
+        Text::TaglineCatppuccinMacchiato => "Deeper pastels".into(),
+        Text::TaglineCatppuccinMocha => "Darkest pastels".into(),
+        Text::TaglineEverforest => "Soft greens".into(),
+        Text::TaglineFlexoki => "Inky paper tones".into(),
+        Text::TaglineGruvbox => "Warm retro".into(),
+        Text::TaglineHybrid => "Quiet contrast".into(),
+        Text::TaglineMacosClassic => "System grays".into(),
+        Text::TaglineMellifluous => "Soft and even".into(),
+        Text::TaglineMolokai => "Vivid accents".into(),
+        Text::TaglineAdventureTime => "Playful indigo".into(),
+        Text::TaglineAlduin => "Earthy stone".into(),
+        Text::TaglineAsciinema => "Terminal cyan".into(),
+        Text::FontSize => "Base font size".into(),
+        Text::FontSizeDescription => "UI uses Plus Jakarta Sans · Code uses JetBrains Mono".into(),
+        Text::BorderRadius => "Corner radius".into(),
         Text::BorderRadiusDescription => {
-                "How rounded buttons, inputs and panels are.".into()
+                "Harmonized radii for panels and controls".into()
             }
-        Text::Large => "Large".into(),
-        Text::Medium => "Medium".into(),
-        Text::Small => "Small".into(),
-        Text::SearchSettingsPlaceholder => {
-                "Search settings, then press Enter to jump".into()
-            }
+        Text::RadiusSquare => "Square".into(),
+        Text::RadiusSharp => "Sharp".into(),
+        Text::RadiusSoft => "Soft".into(),
+        Text::RadiusPlush => "Plush".into(),
+        Text::SettingsStatus { theme, radius } => {
+            format!("Settings · Theme {theme} · Radius {radius}").into()
+        }
+        Text::SearchSettingsPlaceholder => "Search settings…".into(),
         Text::NoSettingsMatch => "No setting matches that search.".into(),
         Text::Tools => "Tools".into(),
         Text::ToolsDetached => "All tools are in separate windows. Close a tool window to return it here.".into(),
         Text::ReturnTool => "Drag to the sidebar or click to return".into(),
-        Text::JsonFormatterTitle => "Json formatter".into(),
-        Text::EncoderDecoderTitle => "Encoder / Decoder".into(),
+        Text::JsonFormatterTitle => "JSON Formatter".into(),
+        Text::EncoderDecoderTitle => "Encoder / JWT".into(),
         Text::ApiExplorerTitle => "API Explorer".into(),
         Text::CleanerTitle => "Cleaner".into(),
         Text::DiagramTitle => "Diagram".into(),
@@ -50,7 +69,8 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::CheckForUpdates => "Check for updates".into(),
         Text::NewVersion(version) => format!("New version: v{version}").into(),
         Text::DatabaseTitle => "Database".into(),
-        Text::QuickNavigation => "Quick navigation".into(),
+        Text::QuickNavigation => "Quick Navigation".into(),
+        Text::QuickNavigationDescription => "Route what you paste to the tool that can read it.".into(),
         Text::QuickNavEnabled => "Paste to navigate".into(),
         Text::QuickNavEnabledDescription => {
                 "With no input focused, Cmd+V, Ctrl+V or p reads the clipboard and opens the tool \
@@ -70,10 +90,10 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
             }
         Text::QuickNavStorageProblem => "Saved settings".into(),
         Text::SessionStorageProblem => "Saved session".into(),
-        Text::Features => "Features".into(),
+        Text::Features => "Sidebar & Features".into(),
         Text::FeaturesDescription => {
-                "Choose which tools the sidebar lists, and in what order. Drag a row by its \
-                 handle, or use the arrows."
+                "Hide tools you never use. Drag a row by its handle, or use the arrows, to \
+                 reorder it within its group."
                     .into()
             }
         Text::FeatureShowInSidebar => "Show in the sidebar".into(),
@@ -90,7 +110,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::GroupInfraData => "Infra & Data".into(),
         Text::GroupVisual => "Visual".into(),
         Text::GroupUtilities => "Utilities".into(),
-        Text::OmnibarPlaceholder => "Jump to tool or paste JSON, JWT, cURL, DB URI…".into(),
+        Text::SpotlightPlaceholder => "Jump to tool or paste JSON, JWT, cURL, DB URI…".into(),
         Text::ExpandSidebar => "Expand sidebar".into(),
         Text::CollapseSidebar => "Collapse sidebar".into(),
         Text::SwitchToLightTheme => "Switch to the light theme".into(),

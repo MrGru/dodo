@@ -18,13 +18,16 @@ use gpui_kit::component::{Icon, IconNamed};
 /// the equivalent `IconName` (which resolves to the same `icons/<name>.svg`).
 #[derive(Clone, Copy)]
 pub enum AppIcon {
-    /// The product mark, shown in the sidebar header. A flat silhouette rather
-    /// than a Lucide outline on purpose: gpui paints an SVG as an alpha mask
-    /// tinted with the element's text colour, so a brand mark reads at 16px
-    /// only as solid coverage. Derived from `assets/branding`, which is
-    /// packaged but never embedded — see `src/assets.rs`.
+    /// The bird of the title bar's product mark. A flat silhouette rather than
+    /// an outline on purpose: gpui paints an SVG as an alpha mask tinted with
+    /// the element's text colour, so the mark's second colour — the rounded
+    /// accent square — is the element behind it, and the eye is a hole that
+    /// lets the square show through.
     Dodo,
     Binary,
+    /// The Encoder / Decoder tool. Its own glyph: `Binary` is the API
+    /// Explorer's binary request body.
+    Encoder,
     Json,
     Cleaner,
     Palette,
@@ -34,13 +37,13 @@ pub enum AppIcon {
     Search,
     Settings,
     Sliders,
-    PanelLeftClose,
-    PanelLeftOpen,
+    /// The title bar's rail toggle, in both states.
+    PanelLeft,
     /// The title bar's theme toggle: the sun is shown on a dark theme (click
     /// for light), the moon on a light one.
     Sun,
     Moon,
-    /// The rail's Quick navigation entry.
+    /// Quick navigation: the Spotlight's clipboard row and its settings section.
     Zap,
 
     // API Explorer. Every icon is embedded by Dodo; shared Lucide-compatible
@@ -197,14 +200,14 @@ impl IconNamed for AppIcon {
         match self {
             Self::Dodo => "icons/dodo.svg",
             Self::Binary => "icons/binary.svg",
+            Self::Encoder => "icons/encoder.svg",
             Self::Json => "icons/json.svg",
-            Self::Cleaner => "icons/brush-cleaning.svg",
+            Self::Cleaner => "icons/cleaner.svg",
             Self::Palette => "icons/palatte.svg",
             Self::Search => "icons/search.svg",
             Self::Settings => "icons/settings.svg",
             Self::Sliders => "icons/sliders.svg",
-            Self::PanelLeftClose => "icons/panel-left-close.svg",
-            Self::PanelLeftOpen => "icons/panel-left-open.svg",
+            Self::PanelLeft => "icons/panel-left.svg",
             Self::Sun => "icons/sun.svg",
             Self::Moon => "icons/moon.svg",
             Self::Zap => "icons/zap.svg",

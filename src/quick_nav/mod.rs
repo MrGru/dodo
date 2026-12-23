@@ -251,7 +251,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-v", QuickNavigate, Some(NORMAL_MODE)),
         // vim's own key for the same act.
         KeyBinding::new("p", QuickNavigate, Some(NORMAL_MODE)),
-        // The omnibar's chord, which opens the Spotlight rather than jumping
+        // The chord that opens the Spotlight rather than jumping
         // straight away: the overlay shows what the clipboard was recognised
         // as before anything moves, and lists the tools beside it. Unlike the
         // three above it is not under `NORMAL_MODE`: it takes no text, so it

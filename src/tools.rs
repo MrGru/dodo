@@ -77,6 +77,7 @@ use gpui_kit::{App, AppContext as _, Div, Entity, ParentElement as _, Window};
 use crate::app_icon::AppIcon;
 use crate::i18n::{Str, docker, shell};
 use crate::quick_nav::models::detect::Detector;
+use crate::session::models::document::ToolRecord;
 use crate::session::models::features::Features;
 
 /// Writes out everything that used to be one hand-maintained `match` per
@@ -395,7 +396,7 @@ tools! {
     EncoderDecoder {
         code: "encoder-decoder",
         title: shell::Text::EncoderDecoderTitle,
-        icon: AppIcon::Binary,
+        icon: AppIcon::Encoder,
         group: Group::Utilities,
         pane: encoder_decoder: crate::encoder_decoder::EncoderDecoder,
         pastes: [Jwt, Base64],
@@ -418,13 +419,10 @@ tools! {
 
 /// The block of the rail a tool is drawn in, with a hairline between blocks.
 ///
-/// **Presentation only.** The order the sidebar lists tools in is still the
-/// user's (`Layout::features`, persisted), and a tool is *not* pinned to its
-/// block: a user who has dragged the Cleaner above the Docker row sees the
-/// hairline where the group changes, not a tool snapped back. The table's own
-/// row order is what makes the default sidebar read as three blocks, so keep
-/// a block's rows adjacent.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// The sidebar always draws the three blocks, in this order. The user orders
+/// the tools *within* a block (`Layout::features`, persisted); a tool never
+/// leaves its own — [`View::features`] is where a stored order is split up.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Group {
     /// API Explorer, Docker, Database.
     InfraData,
@@ -447,6 +445,13 @@ impl Group {
 }
 
 impl View {
+    /// The sidebar's tool list for a stored order: every tool this build has,
+    /// in its block, in the user's order within the block.
+    pub(crate) fn features(stored: Option<&[ToolRecord]>) -> Features {
+        Features::resolve(stored, &View::codes())
+            .in_blocks(|code| View::lookup(code).map_or(0, |view| view.group() as usize))
+    }
+
     /// The tool dodo opens on when nothing has been saved, and the one an
     /// unrecognised saved code falls back to — unless the user has hidden it,
     /// when [`View::shown`] opens the first tool they left visible instead.
@@ -614,7 +619,7 @@ mod tests {
     /// The tool list of someone who has never opened the Features page: every
     /// tool, in `View::ALL` order, all of them visible.
     fn everything() -> Features {
-        Features::resolve(None, &View::codes())
+        View::features(None)
     }
 
     /// Whether this build ships an Input method implementation.
@@ -1012,15 +1017,15 @@ mod tests {
         assert_eq!(workspace.active_tool.as_deref(), Some("docker"));
         assert_eq!(workspace.sidebar_collapsed, Some(false));
 
-        let features = Features::resolve(workspace.tools.as_deref(), &View::codes());
+        let features = View::features(workspace.tools.as_deref());
 
         let mut expected: Vec<(&str, bool)> = vec![
             ("docker", true),
             ("database", true),
+            ("api-explorer", false),
             ("diagram", true),
             ("mermaid", true),
             ("json-formatter", true),
-            ("api-explorer", false),
             ("encoder-decoder", true),
         ];
         if INPUT_METHOD_HOST {
@@ -1062,9 +1067,9 @@ mod tests {
 
     /// A second real shape, and the commonest one: **every tool present, none
     /// hidden, purely reordered** — the file a user who has only dragged rows
-    /// around leaves behind. Nothing is dropped and nothing is inserted, so the
-    /// resolved order is the stored order verbatim, and the tool that was open
-    /// is the tool that opens.
+    /// around leaves behind. This one predates the fixed blocks and interleaves
+    /// them: each block keeps the order its tools were stored in, nothing is
+    /// dropped or hidden, and the tool that was open is the tool that opens.
     ///
     /// Written with the Input method in the middle deliberately: on a build
     /// without an Input method implementation that entry is *dropped* rather than moved, and the
@@ -1091,13 +1096,13 @@ mod tests {
         }"#;
 
         let document = parse_document(REORDERED).expect("a version-3 session parses");
-        let features = Features::resolve(document.workspace.tools.as_deref(), &View::codes());
+        let features = View::features(document.workspace.tools.as_deref());
 
-        let mut expected = vec!["api-explorer", "database", "diagram", "mermaid"];
+        let mut expected = vec!["api-explorer", "database", "docker", "diagram", "mermaid"];
         if INPUT_METHOD_HOST {
             expected.push("input-method");
         }
-        expected.extend(["json-formatter", "docker", "encoder-decoder", "cleaner"]);
+        expected.extend(["json-formatter", "encoder-decoder", "cleaner"]);
 
         let restored: Vec<&str> = features.all().iter().map(|entry| entry.code).collect();
         assert_eq!(restored, expected);
@@ -1120,10 +1125,10 @@ mod tests {
     #[test]
     fn a_restored_session_writes_back_the_codes_it_read() {
         let document = parse_document(STORED_SESSION).expect("a version-3 session parses");
-        let features = Features::resolve(document.workspace.tools.as_deref(), &View::codes());
+        let features = View::features(document.workspace.tools.as_deref());
 
         let written = features.record();
-        let round_tripped = Features::resolve(Some(&written), &View::codes());
+        let round_tripped = View::features(Some(&written));
 
         assert_eq!(round_tripped, features);
         for record in &written {

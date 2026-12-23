@@ -1,5 +1,5 @@
 //! The Spotlight: quick navigation as a centred overlay, opened by
-//! `Cmd`/`Ctrl`+`K`, the title bar's omnibar and the rail's Quick Nav entry.
+//! `Cmd`/`Ctrl`+`K`.
 //!
 //! **It presents quick navigation; it does not re-decide it.** The clipboard
 //! goes through [`QuickNav::detect`] — the same feature switch, the same
@@ -8,7 +8,7 @@
 //! where `Cmd`+`V` in normal mode would have jumped. The difference is that the
 //! overlay shows the answer before anything moves, and one key — `Enter`, with
 //! that row already selected — takes it. `Cmd`+`V` and `p` still jump directly;
-//! only the omnibar's chord opens this.
+//! only `Cmd`/`Ctrl`+`K` opens this.
 //!
 //! Text typed (or pasted) into the search box is run through the same detector,
 //! so pasting a token into the box offers it the same way the clipboard does;
@@ -340,7 +340,7 @@ pub(super) fn open(
         state.focus(window, cx);
     });
 
-    let placeholder = t(shell::Text::OmnibarPlaceholder, cx);
+    let placeholder = t(shell::Text::SpotlightPlaceholder, cx);
     window.open_dialog(cx, move |dialog, window, _| {
         let viewport = window.viewport_size();
         let top = viewport.height / 7.;

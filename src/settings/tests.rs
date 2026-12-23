@@ -121,393 +121,79 @@ fn start_with_os_write_transitions_keep_only_trustworthy_values() {
     assert_eq!(status, StartupStatus::Unknown);
 }
 
-/// Measures a setting row against the box that has to contain it.
-///
-/// These are the only tests here that need a frame. They do not drive the
-/// whole window: the shell contributes nothing to a row's width except the box
-/// it hands the panel — the window less the icon rail, the page being drawn
-/// edge to edge in the pane — so the panel is rendered directly into a div of
-/// exactly that width and the row is measured inside it.
-///
-/// The field is a stand-in rather than the real [`pattern_field`]: nothing can
-/// tag a library-internal element for `debug_bounds`, so the probe reproduces
-/// what `setting::fields::string::StringField::render` builds — `w_64` in a
-/// horizontal row, `w_full` in a stacked one. Should upstream drop that fixed
-/// width, [`a_side_by_side_row_would_not_fit`] fails and this whole workaround
-/// can go.
-pub(super) mod row_layout {
-    use gpui_kit::component::setting::{
-        SettingField, SettingGroup, SettingItem, SettingPage, Settings,
-    };
-    use gpui_kit::prelude::FluentBuilder as _;
+/// The page itself, in a window: nothing it draws may leave it, in either
+/// language, at the size dodo opens and at the narrowest it can be dragged to.
+mod page {
+    use gpui_kit::component::Root;
     use gpui_kit::{
-        Axis, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
-        SharedString, Styled as _, TestAppContext, VisualTestContext, Window, div, px, size,
+        AppContext as _, Entity, Pixels, TestAppContext, VisualTestContext, WeakEntity, px, size,
     };
 
-    use super::super::SIDEBAR_WIDTH;
-    use crate::layout::{settings_page_width, window_min_size};
+    use super::super::pages::Section;
+    use super::super::search::Setting;
+    use super::super::view::{SettingsView, columns};
+    use crate::i18n::{Language, LanguageExt as _, t};
+    use crate::layout::window_min_size;
 
-    /// The settings panel, sized and configured exactly as the page does it,
-    /// holding one item that stands in for a quick-navigation pattern row.
-    ///
-    /// `stacked` picks how that item is built: through [`super::super::quick_nav::input_item`],
-    /// which is the production path, or through the bare [`SettingItem::new`]
-    /// it replaced.
-    struct Probe {
-        width: Pixels,
-        stacked: bool,
+    /// The page alone: with no `Layout` behind it, it takes the window's width.
+    fn open(cx: &mut TestAppContext, width: Pixels) -> (Entity<SettingsView>, VisualTestContext) {
+        cx.update(|cx| {
+            gpui_kit::component::init(cx);
+            super::super::init(cx);
+            crate::session::init(cx);
+        });
+        let mut view = None;
+        let window = cx.open_window(size(width, px(620.)), |window, cx| {
+            let page = cx.new(|cx| SettingsView::new(WeakEntity::new_invalid(), window, cx));
+            view = Some(page.clone());
+            Root::new(page, window, cx)
+        });
+        let cx = VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        (view.expect("the page was built"), cx)
     }
 
-    impl Render for Probe {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let title = SharedString::from("Database URI pattern");
-            let field = SettingField::render(|options, _, _| {
-                let horizontal = matches!(options.layout(), Axis::Horizontal);
-                div()
-                    .debug_selector(|| "field".into())
-                    .h(px(32.))
-                    .map(|this| {
-                        if horizontal {
-                            this.w_64()
-                        } else {
-                            this.w_full()
+    #[gpui_kit::test]
+    fn no_control_reaches_past_the_content_column(cx: &mut TestAppContext) {
+        let rail = px(52.);
+        for width in [px(900.), window_min_size().width - rail] {
+            let (view, mut cx) = open(cx, width);
+            let (column, _, content) = columns(width);
+            for language in Language::ALL {
+                for section in Section::ALL {
+                    cx.update(|_, cx| {
+                        language.set(cx);
+                        view.update(cx, |view, cx| view.show(section, cx));
+                    });
+                    cx.run_until_parked();
+                    let page = cx.debug_bounds("settings-content").expect("a section drew");
+                    assert_eq!(page.size.width, content);
+                    assert!(page.left() >= column && page.right() <= width);
+                    let rows = Setting::all()
+                        .into_iter()
+                        .filter(|setting| setting.section() == section);
+                    let mut drawn = 0;
+                    for setting in rows {
+                        let label = cx.update(|_, cx| t(setting.label(), cx));
+                        // `debug_bounds` wants a `'static` name; a test leaks it.
+                        let row: &'static str = format!("setting-{label}").leak();
+                        if let Some(control) = cx.debug_bounds(row) {
+                            drawn += 1;
+                            assert!(
+                                control.left() >= page.left() && control.right() <= page.right(),
+                                "{label} at {width:?} spans {control:?}, outside {page:?}",
+                            );
                         }
-                    })
-            });
-
-            let item = if self.stacked {
-                super::super::quick_nav::input_item(title, field)
-            } else {
-                SettingItem::new(title, field)
-            };
-
-            let page = SettingPage::new("Quick navigation").resettable(false).group(
-                SettingGroup::new().title("Quick navigation").item(
-                    item
-                    // The longest of the three descriptions these rows carry:
-                    // the label column's width is what the control has to fit
-                    // beside, so a short one would understate the row.
-                    .description(
-                        "Optional. dodo already has a real parser for this format and uses it; a \
-                         pattern here only narrows what is offered to it. Leave it empty to try \
-                         the parser on everything.",
-                    ),
-                ),
-            );
-
-            div()
-                .w(self.width)
-                .h(px(440.))
-                .debug_selector(|| "panel".into())
-                .child(
-                    Settings::new("row-layout-probe")
-                        .sidebar_width(SIDEBAR_WIDTH)
-                        .searchable(false)
-                        .pages(vec![page]),
-                )
+                    }
+                    assert!(drawn > 0 || section == Section::Features);
+                }
+            }
         }
     }
 
-    /// Right edge of the row's control, and of the box that must contain it.
-    fn edges(cx: &mut TestAppContext, width: Pixels, stacked: bool) -> (Pixels, Pixels) {
-        cx.update(gpui_kit::component::init);
-
-        let window = cx.open_window(size(px(1200.), px(800.)), |_, _| Probe { width, stacked });
-        let mut cx = VisualTestContext::from_window(window.into(), cx);
-        cx.run_until_parked();
-
-        let field = cx.debug_bounds("field").expect("the probe row was drawn");
-        let panel = cx.debug_bounds("panel").expect("the probe panel was drawn");
-        (field.right(), panel.right())
-    }
-
-    /// The panel width the page has in the window dodo opens (900px wide),
-    /// and at the narrowest the window itself can be dragged. The page follows
-    /// the window now, so the narrow one is real.
-    fn widths() -> [Pixels; 2] {
-        [
-            settings_page_width(px(900.)),
-            settings_page_width(window_min_size().width),
-        ]
-    }
-
-    #[gpui_kit::test]
-    fn a_pattern_row_stays_inside_the_pane(cx: &mut TestAppContext) {
-        for width in widths() {
-            let (field, panel) = edges(cx, width, true);
-            assert!(
-                field <= panel,
-                "at a {width:?} panel the stacked control reaches {field:?}, past {panel:?}"
-            );
-        }
-    }
-
-    /// Why [`super::super::quick_nav::input_item`] exists. Not a wish — if this ever stops
-    /// overflowing, the stacked layout is no longer load-bearing and the row can
-    /// go back to sitting beside its label. Measured at the window dodo opens:
-    /// at the narrowest window the panel is under the library's own 480px
-    /// stacking threshold and it stacks every row by itself.
-    #[gpui_kit::test]
-    fn a_side_by_side_row_would_not_fit(cx: &mut TestAppContext) {
-        let width = settings_page_width(px(900.));
-        let (field, panel) = edges(cx, width, false);
-        assert!(
-            field > panel,
-            "a horizontal input row now fits ({field:?} within {panel:?}); \
-             super::input_item's stacked layout may no longer be needed"
-        );
-    }
-}
-
-/// The Settings search box is `List::new(&state).searchable(true)`, hosted in
-/// the Settings dialog. It went missing after the gpui-kit 0.6 migration, so
-/// [`super::super::view::SettingsView`] now draws the always-visible query input
-/// in **normal layout flow** and defers only the expanded result list.
-///
-/// These render that box exactly as `open()` builds it — a real `Root`, a real
-/// `Dialog`, the real window size, `collapsed_height` and the `Settings` panel
-/// beside it — in both states. The searchable list draws its query input above
-/// the delegate's body, so a body sitting well below the box's top proves the
-/// input rendered with real height; and the collapsed box's own height proves it
-/// is the in-flow input (~one row) rather than the floated result list.
-pub(super) mod search_box {
-    use gpui_kit::component::IndexPath;
-    use gpui_kit::component::list::{List, ListState};
-    use gpui_kit::component::v_flex;
-    use gpui_kit::prelude::FluentBuilder as _;
-    use gpui_kit::{
-        AnyElement, AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement,
-        ParentElement as _, Pixels, Render, Styled as _, TestAppContext, VisualTestContext, Window,
-        div, px, size,
-    };
-
-    struct Delegate;
-
-    impl gpui_kit::component::list::ListDelegate for Delegate {
-        type Item = gpui_kit::component::list::ListItem;
-
-        fn items_count(&self, _: usize, _: &gpui_kit::App) -> usize {
-            0
-        }
-
-        fn render_item(
-            &mut self,
-            _: IndexPath,
-            _: &mut Window,
-            _: &mut Context<ListState<Self>>,
-        ) -> Option<Self::Item> {
-            None
-        }
-
-        fn render_initial(
-            &mut self,
-            _: &mut Window,
-            _: &mut Context<ListState<Self>>,
-        ) -> Option<AnyElement> {
-            // Tag the body so its top edge is measurable. The searchable input,
-            // when it renders, pushes this below itself.
-            Some(
-                div()
-                    .debug_selector(|| "body".into())
-                    .h(px(10.))
-                    .into_any_element(),
-            )
-        }
-
-        fn set_selected_index(
-            &mut self,
-            _: Option<IndexPath>,
-            _: &mut Window,
-            _: &mut Context<ListState<Self>>,
-        ) {
-        }
-    }
-
-    // ---- The real dialog ----------------------------------------------------
-    //
-    // `Root::new` only dereferences an `NSView` under `#[cfg(not(test))]` in
-    // gpui-kit 0.6, so a real `Dialog` *can* be hosted in a test window now
-    // (the `row_layout` note above predates that). This is the faithful
-    // reproduction: the search box drawn as `SettingsView::render` builds it,
-    // inside a real dialog mounted on a real `Root`.
-
-    use gpui_kit::component::setting::{SelectIndex, SettingGroup, SettingPage, Settings};
-    use gpui_kit::component::{Root, WindowExt as _};
-
-    /// Kept in sync with `view::RESULTS_HEIGHT` (private to that module). The
-    /// expanded box is far taller than the collapsed one, which is what the
-    /// state assertions key off.
-    const RESULTS_HEIGHT: f32 = 232.;
-
-    /// The dialog body: a faithful clone of `SettingsView::render` — the
-    /// search-box slot (in normal flow when collapsed, a `deferred` overlay when
-    /// searching) *and* the `Settings` panel below it, so the box is measured in
-    /// the exact company it keeps in production.
-    struct DialogBody {
-        state: gpui_kit::Entity<ListState<Delegate>>,
-        searching: bool,
-    }
-
-    fn collapsed(window: &Window) -> Pixels {
-        window.rem_size() * 2. + px(3.)
-    }
-
-    impl Render for DialogBody {
-        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let collapsed = collapsed(window);
-            let searching = self.searching;
-
-            let search_box = v_flex().overflow_hidden().child(
-                div()
-                    .debug_selector(|| "box".into())
-                    .size_full()
-                    .child(List::new(&self.state).search_placeholder("Search")),
-            );
-
-            v_flex()
-                .w_full()
-                .h(px(440.))
-                .gap_2()
-                .child(
-                    div()
-                        .relative()
-                        .w_full()
-                        .flex_none()
-                        .h(collapsed)
-                        .map(|slot| {
-                            if searching {
-                                slot.child(
-                                    gpui_kit::deferred(
-                                        search_box
-                                            .absolute()
-                                            .top_0()
-                                            .left_0()
-                                            .right_0()
-                                            .h(px(RESULTS_HEIGHT)),
-                                    )
-                                    .with_priority(1),
-                                )
-                            } else {
-                                slot.child(search_box.size_full())
-                            }
-                        }),
-                )
-                .child(
-                    div().flex_1().min_h_0().child(
-                        Settings::new("dodo-settings-0")
-                            .sidebar_width(px(200.))
-                            .searchable(false)
-                            .default_selected_index(SelectIndex {
-                                page_ix: 0,
-                                group_ix: None,
-                            })
-                            .pages(vec![
-                                SettingPage::new("General")
-                                    .group(SettingGroup::new().title("General")),
-                            ]),
-                    ),
-                )
-        }
-    }
-
-    /// An empty content view. `Root` hosts the dialog itself since GPUI Kit 0.7.
-    struct Base;
-
-    impl Render for Base {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full()
-        }
-    }
-
-    /// Opens the Settings dialog holding the search-box body in the given state
-    /// and returns the bounds of the box and of the delegate's list body.
-    fn measure(cx: &mut TestAppContext, searching: bool) -> (Bounds<Pixels>, Bounds<Pixels>) {
-        cx.update(gpui_kit::component::init);
-
-        // The real app opens a 900x620 window; the dialog is 760 wide and, with
-        // the settings body's fixed height, tall enough that the dialog's own
-        // `overflow_y_scrollbar` engages — the condition a huge test viewport
-        // would hide.
-        let window = cx.open_window(size(px(900.), px(620.)), |window, cx| {
-            let view = cx.new(|_| Base);
-            Root::new(view, window, cx)
-        });
-        let cx = &mut VisualTestContext::from_window(window.into(), cx);
-        cx.run_until_parked();
-
-        cx.update(|window, cx| {
-            let body = cx.new(|cx| DialogBody {
-                state: cx.new(|cx| ListState::new(Delegate, window, cx).searchable(true)),
-                searching,
-            });
-            window.open_dialog(cx, move |dialog, _, _| {
-                dialog.title("Settings").w(px(760.)).child(body.clone())
-            });
-        });
-        cx.run_until_parked();
-        // Advance past the dialog's slide-down animation and redraw so bounds
-        // settle.
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(500));
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-
-        let box_bounds = cx
-            .debug_bounds("box")
-            .expect("the search box drew in the dialog");
-        let body = cx
-            .debug_bounds("body")
-            .expect("the list body drew in the dialog");
-        (box_bounds, body)
-    }
-
-    /// The regression: at rest (empty query) the query input must render, and it
-    /// must be the **in-flow** box — one input row tall — not the floated result
-    /// list. Before the fix the box lived inside the `deferred` overlay, which
-    /// stopped painting it under gpui-kit 0.6.
-    #[gpui_kit::test]
-    fn the_collapsed_search_input_draws_in_normal_flow(cx: &mut TestAppContext) {
-        let (search_box, body) = measure(cx, false);
-        assert!(
-            search_box.size.width >= px(200.),
-            "the collapsed search box lost its width in the dialog: {search_box:?}"
-        );
-        // A collapsed box is a single input row (`h_8` ≈ 2rem + rule); the
-        // floated result list would be RESULTS_HEIGHT tall. Well under half of
-        // that proves this is the in-flow input, not the overlay.
-        assert!(
-            search_box.size.height < px(RESULTS_HEIGHT / 2.),
-            "the collapsed box is too tall to be the in-flow input row: {search_box:?}"
-        );
-        // The input sits above the delegate's body, so the body landing below
-        // the box's top proves the input rendered with real height.
-        assert!(
-            body.top() - search_box.top() >= px(24.),
-            "the collapsed search box drew no query input (body {:?} vs box {:?})",
-            body.top(),
-            search_box.top(),
-        );
-    }
-
-    /// While searching, the result list floats over the panel: the box is the
-    /// tall `deferred` overlay, and the query input still renders at its top.
-    #[gpui_kit::test]
-    fn the_expanded_result_list_floats_over_the_panel(cx: &mut TestAppContext) {
-        let (search_box, body) = measure(cx, true);
-        assert!(
-            search_box.size.height >= px(RESULTS_HEIGHT - 8.),
-            "the expanded search box did not grow into the floating result list: {search_box:?}"
-        );
-        assert!(
-            body.top() - search_box.top() >= px(24.),
-            "the expanded search box drew no query input (body {:?} vs box {:?})",
-            body.top(),
-            search_box.top(),
-        );
+    #[test]
+    fn the_content_stops_at_its_readable_width() {
+        assert_eq!(columns(px(1388.)), (px(224.), px(28.), px(760.)));
+        assert_eq!(columns(px(552.)), (px(200.), px(16.), px(320.)));
     }
 }

@@ -36,7 +36,7 @@
 /// The view sources, embedded at compile time so the test needs no working
 /// directory. These are the files that build what the user sees; pure logic
 /// modules have no text sinks and are not worth scanning.
-const SOURCES: [(&str, &str); 49] = [
+const SOURCES: [(&str, &str); 48] = [
     ("src/layout.rs", include_str!("layout.rs")),
     (
         "src/layout/spotlight.rs",
@@ -72,7 +72,6 @@ const SOURCES: [(&str, &str); 49] = [
         "src/settings/quick_nav.rs",
         include_str!("settings/quick_nav.rs"),
     ),
-    ("src/settings/search.rs", include_str!("settings/search.rs")),
     ("src/settings/view.rs", include_str!("settings/view.rs")),
     (
         "crates/dodo-cleaner/src/views/cleaner_view.rs",
@@ -623,9 +622,10 @@ mod tests {
     /// which would keep the length while dropping a file from the scan.
     #[test]
     fn the_scan_still_covers_every_source_it_did() {
+        // 48 since `settings/search.rs` stopped drawing its own result list.
         assert_eq!(
             super::SOURCES.len(),
-            49,
+            48,
             "the view scan covers fewer files than it did; add the file back, or \
              lower this count deliberately and say why"
         );

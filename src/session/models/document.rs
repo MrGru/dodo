@@ -22,12 +22,10 @@
 //! # Why every field is an `Option`
 //!
 //! `None` means *the user never touched this*, and that is not the same as
-//! "the user chose the default". The clearest case is the theme:
-//! `gpui_kit::component::init` picks light or dark from the **system appearance**,
-//! so writing `"Default Light"` into a fresh file — merely because that is what
-//! the app happened to be showing — would freeze every future launch at light
-//! and quietly break system-appearance following. An absent key leaves the
-//! library's own choice alone.
+//! "the user chose the default". The clearest case is the theme's mode: absent
+//! is "follow the OS", so writing `"dark"` into a fresh file — merely because
+//! that is what the app happened to be showing — would freeze every future
+//! launch at dark.
 //!
 //! The same reasoning gives [`SessionDocument::window`] its meaning: absent is
 //! "dodo has never been resized", which is what makes the default centred
@@ -61,6 +59,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::themes::Mode;
+
 /// The schema version written into every `session.json`.
 ///
 /// **Bumped to 2 when the sidebar's tool list joined the file.** Adding a field
@@ -78,7 +78,11 @@ use serde::{Deserialize, Serialize};
 /// method's own durable settings are now the one source of truth.
 ///
 /// Version 4 remembers a restore rectangle for each tool opened separately.
-pub const SCHEMA_VERSION: u32 = 4;
+///
+/// **Version 5 splits the theme in two**, a family and a mode. An older file's
+/// single theme name is turned into the pair that shows the same theme by
+/// [`super::themes::migrate`], when the file is read.
+pub const SCHEMA_VERSION: u32 = 5;
 
 /// Everything dodo restores when it reopens.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -138,11 +142,14 @@ pub struct Appearance {
     /// never a localized label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
-    /// A `ThemeRegistry` key, which is the `name` inside `assets/themes/*.json`.
-    /// A theme this build does not have registered is ignored on load rather
-    /// than being an error — see `settings::set_theme`, which
-    /// `settings::apply_session` calls.
+    /// A [`Family::code`](super::themes::Family). One this build does not know
+    /// shows the default family rather than being an error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme_family: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme_mode: Option<Mode>,
+    /// The single theme name of versions 1 to 4, read only to migrate it.
+    #[serde(default, skip_serializing)]
     pub theme: Option<String>,
     /// Base text size in px. Drives the window's rem size, so it scales the
     /// whole UI.
@@ -256,7 +263,7 @@ fn shown() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{SCHEMA_VERSION, SessionDocument, ToolRecord, WindowMode, WindowRecord};
+    use super::{Mode, SCHEMA_VERSION, SessionDocument, ToolRecord, WindowMode, WindowRecord};
 
     #[test]
     fn a_first_run_document_carries_the_version_and_no_choices() {
@@ -286,7 +293,8 @@ mod tests {
     fn a_document_round_trips_current_fields_and_drops_the_legacy_language() {
         let mut document = SessionDocument::new();
         document.appearance.language = Some("vi".to_owned());
-        document.appearance.theme = Some("Ayu Dark".to_owned());
+        document.appearance.theme_family = Some("ayu".to_owned());
+        document.appearance.theme_mode = Some(Mode::Dark);
         document.appearance.font_size = Some(18.);
         document.appearance.border_radius = Some(0.);
         document.window = Some(WindowRecord {
@@ -349,7 +357,8 @@ mod tests {
     fn a_file_with_no_window_section_means_never_resized() {
         let document: SessionDocument = serde_json::from_str(r#"{"version":1}"#).expect("parses");
         assert_eq!(document.window, None);
-        assert_eq!(document.appearance.theme, None);
+        assert_eq!(document.appearance.theme_family, None);
+        assert_eq!(document.appearance.theme_mode, None);
         assert_eq!(document.workspace.active_tool, None);
     }
 

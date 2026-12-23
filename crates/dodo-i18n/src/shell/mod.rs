@@ -16,21 +16,47 @@ pub enum Text {
     // Settings dialog.
     Settings,
     General,
+    GeneralDescription,
     Appearance,
+    AppearanceDescription,
     Language,
     LanguageDescription,
     Theme,
-    ThemeDescription,
-    /// A theme swatch's subtitle: which mode the theme is.
-    ThemeDark,
+    /// Light, dark or the OS's choice — the theme's other half.
+    ThemeMode,
     ThemeLight,
+    ThemeDark,
+    ThemeSystem,
+    /// One line on each theme family's card, under its name.
+    TaglineDodo,
+    TaglineDefault,
+    TaglineAyu,
+    TaglineCatppuccinFrappe,
+    TaglineCatppuccinMacchiato,
+    TaglineCatppuccinMocha,
+    TaglineEverforest,
+    TaglineFlexoki,
+    TaglineGruvbox,
+    TaglineHybrid,
+    TaglineMacosClassic,
+    TaglineMellifluous,
+    TaglineMolokai,
+    TaglineAdventureTime,
+    TaglineAlduin,
+    TaglineAsciinema,
     FontSize,
     FontSizeDescription,
     BorderRadius,
     BorderRadiusDescription,
-    Large,
-    Medium,
-    Small,
+    RadiusSquare,
+    RadiusSharp,
+    RadiusSoft,
+    RadiusPlush,
+    /// The status bar while Settings is open.
+    SettingsStatus {
+        theme: String,
+        radius: String,
+    },
     SearchSettingsPlaceholder,
     NoSettingsMatch,
 
@@ -64,6 +90,7 @@ pub enum Text {
 
     // Quick navigation: the settings page, and what a jump reports.
     QuickNavigation,
+    QuickNavigationDescription,
     QuickNavEnabled,
     QuickNavEnabledDescription,
     QuickNavGateDescription,
@@ -92,13 +119,13 @@ pub enum Text {
     StartWithOsChecking,
     StartWithOsStatusUnknown,
 
-    // The window chrome: the title bar's omnibar, language pill and theme
-    // toggle, and the rail's block names. The input-language pills are terms —
+    // The window chrome: the title bar's language pill and theme toggle,
+    // the Spotlight's search box, and the rail's block names. The input-language pills are terms —
     // the same text in every language.
     GroupInfraData,
     GroupVisual,
     GroupUtilities,
-    OmnibarPlaceholder,
+    SpotlightPlaceholder,
     ExpandSidebar,
     CollapseSidebar,
     SwitchToLightTheme,
