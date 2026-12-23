@@ -22,8 +22,8 @@
 //! rather than an accident: `models`, `services` and `state` are tested with
 //! no `App` and no frame.
 //!
-//! It talks to the Docker Engine API (equally, Podman's Docker-compatible
-//! socket) and is the second tool to outgrow one file, so it copies the
+//! It talks to the Docker Engine API (equally, Podman's and Kiri's
+//! Docker-compatible sockets) and is the second tool to outgrow one file, so it copies the
 //! `api_explorer` layout exactly:
 //!
 //! - [`models`] — plain data, no GPUI, no `bollard`, unit tested: the container
@@ -91,16 +91,16 @@
 //!
 //! Round 7 adds a fifth rail page unrelated to the connected engine's own
 //! resources: [`views::runtime::RuntimesView`] automatically detects the
-//! container runtimes/daemons on the host machine itself — Docker, Podman
+//! container runtimes/daemons on the host machine itself — Docker, Kiri, Podman
 //! Machine, Kubernetes, containerd — and offers Start/Stop per row.
 //! [`services::runtime`] is a second, independent backend beside
 //! [`services::DockerEngine`]: it shells out to each tool's own CLI
-//! (`docker`, `podman`, `kubectl`, `systemctl`) rather than talking to
+//! (`docker`, `kiri`, `podman`, `kubectl`, `systemctl`) rather than talking to
 //! `bollard`, because it answers "what is installed and running on this
 //! machine" rather than "what does the connected engine report". Kubernetes
 //! is deliberately read-only — there is no Start/Stop command correct for
 //! every local-cluster provider — and `services::runtime`'s module doc
-//! records the platform gaps the other three carry (Podman Machine has no
+//! records the platform gaps the others carry (Podman Machine has no
 //! meaning on Linux; containerd has no standalone system service on macOS or
 //! Windows).
 //!
@@ -164,8 +164,8 @@ pub use models::port::PortMapping;
 pub use models::running::RunningContainer;
 pub use views::{DockerPage, DockerView};
 
-/// Every container running on the engine this tool connects to — Docker, or a
-/// Podman machine — with its image, environment and ports. Empty when no
+/// Every container running on the engine this tool connects to — Docker, Kiri or
+/// a Podman machine — with its image, environment and ports. Empty when no
 /// engine answers. Blocking: call it off the UI thread. The only entry point
 /// another tool reaches, through `main.rs`; see [`models::running`].
 pub fn running_containers() -> Vec<RunningContainer> {

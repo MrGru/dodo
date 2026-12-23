@@ -191,6 +191,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::FilterAll => "Tất cả".into(),
         Text::FilterStopped => "Đã dừng".into(),
         Text::Podman => "Podman".into(),
+        Text::Kiri => "Kiri".into(),
         Text::ColumnCpuMem => "CPU / Bộ nhớ".into(),
         Text::TabLogs => "Nhật ký".into(),
         Text::TabEnv => "Môi trường".into(),

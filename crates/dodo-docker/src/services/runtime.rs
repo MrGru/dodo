@@ -1,7 +1,7 @@
 //! Round 7: automatic detection of the container runtimes/daemons on this
-//! machine (Docker, Podman Machine, Kubernetes, containerd) plus Start/Stop,
+//! machine (Docker, Kiri, Podman Machine, Kubernetes, containerd) plus Start/Stop,
 //! behind a trait for the same reason `services::DockerEngine` is one — the
-//! Runtimes page never learns it is shelling out to `docker`, `podman`,
+//! Runtimes page never learns it is shelling out to `docker`, `kiri`, `podman`,
 //! `kubectl` and `systemctl`.
 //!
 //! Unlike the Docker engine there is exactly one implementation and no
@@ -26,7 +26,7 @@
 //! `services::engine::connect`, that needs a live daemon or an installed
 //! binary this test suite cannot assume exists on the machine running it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
@@ -91,7 +91,12 @@ impl SystemRuntimeService {
         let Some(command) = runtime::command_for(kind, RuntimeAction::Detect, self.os) else {
             return RuntimeInfo::new(kind, RuntimeStatus::Unsupported, None, self.os);
         };
-        match run(&command, self.os) {
+        let mut result = run(&command, self.os);
+        // `docker` follows its current context, which may be another engine's.
+        if kind == RuntimeKind::Docker && result.as_ref().is_ok_and(runtime::answered_by_kiri) {
+            result = run(&runtime::docker_own_detect(self.os), self.os);
+        }
+        match result {
             Ok(output) => {
                 let (status, detail) = runtime::classify(kind, &output);
                 RuntimeInfo::new(kind, status, detail, self.os)
@@ -168,12 +173,23 @@ fn run(command: &RuntimeCommand, os: HostOs) -> Result<CommandOutput, RunError> 
 /// (see [`runtime::candidate_paths`]), falling back to the bare name so
 /// `Command::new` still tries `PATH` — which works for a terminal-launched
 /// dev build even when it will not for one launched from Finder/Explorer.
-fn resolve_program(program: &str, os: HostOs) -> String {
+fn resolve_program(program: &str, os: HostOs) -> PathBuf {
+    let home = std::env::var_os(if os == HostOs::Windows {
+        "USERPROFILE"
+    } else {
+        "HOME"
+    });
+    let in_home = home.into_iter().flat_map(|home| {
+        runtime::home_candidate_paths(program, os)
+            .into_iter()
+            .map(move |relative| Path::new(&home).join(relative))
+    });
     runtime::candidate_paths(program, os)
         .into_iter()
-        .find(|candidate| Path::new(candidate).exists())
-        .map(str::to_string)
-        .unwrap_or_else(|| program.to_string())
+        .map(PathBuf::from)
+        .chain(in_home)
+        .find(|candidate| candidate.exists())
+        .unwrap_or_else(|| PathBuf::from(program))
 }
 
 /// The first non-empty line of stderr, falling back to stdout — the short,

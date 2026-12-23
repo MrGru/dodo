@@ -147,6 +147,7 @@ samples! {
     plain FilterAll;
     plain FilterStopped;
     term Podman;
+    term Kiri;
     plain ColumnCpuMem;
     plain TabLogs;
     plain TabEnv;

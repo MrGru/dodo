@@ -1,5 +1,5 @@
 //! Round 7's domain model: automatic detection of the container
-//! runtimes/daemons on this machine — Docker, Podman Machine, Kubernetes,
+//! runtimes/daemons on this machine — Docker, Kiri, Podman Machine, Kubernetes,
 //! containerd — plus Start/Stop.
 //!
 //! Plain data and pure functions, no GPUI beyond the same theme-colour lookup
@@ -13,7 +13,7 @@
 //! function keyed on [`HostOs`], the same platform-as-data trick
 //! `crate::paths` uses, so the whole detection and control policy is unit
 //! tested for all three platforms without spawning a process or requiring any
-//! of the four tools to be installed on the machine running the tests.
+//! of the five tools to be installed on the machine running the tests.
 //!
 //! # Why some actions are deliberately `None`
 //!
@@ -42,6 +42,7 @@ use crate::paths::HostOs;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum RuntimeKind {
     Docker,
+    Kiri,
     PodmanMachine,
     Kubernetes,
     Containerd,
@@ -49,8 +50,9 @@ pub enum RuntimeKind {
 
 impl RuntimeKind {
     /// Every kind the Runtimes page lists, in display order.
-    pub const ALL: [RuntimeKind; 4] = [
+    pub const ALL: [RuntimeKind; 5] = [
         RuntimeKind::Docker,
+        RuntimeKind::Kiri,
         RuntimeKind::PodmanMachine,
         RuntimeKind::Kubernetes,
         RuntimeKind::Containerd,
@@ -62,6 +64,7 @@ impl RuntimeKind {
     pub fn title(self) -> Str {
         match self {
             RuntimeKind::Docker => docker::Text::Docker.into(),
+            RuntimeKind::Kiri => docker::Text::Kiri.into(),
             RuntimeKind::PodmanMachine => docker::Text::RuntimePodmanMachine.into(),
             RuntimeKind::Kubernetes => docker::Text::RuntimeKubernetes.into(),
             RuntimeKind::Containerd => docker::Text::RuntimeContainerd.into(),
@@ -186,11 +189,11 @@ impl RuntimeCommand {
 pub fn command_for(kind: RuntimeKind, action: RuntimeAction, os: HostOs) -> Option<RuntimeCommand> {
     match (kind, action, os) {
         // Docker: `docker info` proves the daemon answers and hands back its
-        // version; Start/Stop drive Docker Desktop on macOS/Windows and the
+        // version and who it is (see `answered_by_kiri`); Start/Stop drive Docker Desktop on macOS/Windows and the
         // system daemon directly on Linux.
         (RuntimeKind::Docker, RuntimeAction::Detect, _) => Some(RuntimeCommand::new(
             "docker",
-            &["info", "--format", "{{.ServerVersion}}"],
+            &["info", "--format", DOCKER_INFO_FORMAT],
         )),
         (RuntimeKind::Docker, RuntimeAction::Start, HostOs::MacOs) => {
             Some(RuntimeCommand::new("open", &["-a", "Docker"]))
@@ -222,6 +225,18 @@ pub fn command_for(kind: RuntimeKind, action: RuntimeAction, os: HostOs) -> Opti
         )),
         (RuntimeKind::Docker, RuntimeAction::Stop, HostOs::Unix) => {
             Some(RuntimeCommand::new("systemctl", &["stop", "docker"]))
+        }
+
+        // Kiri ships for all three platforms with the same `engine` subcommand.
+        // `status` asks without waking a sleeping VM.
+        (RuntimeKind::Kiri, RuntimeAction::Detect, _) => {
+            Some(RuntimeCommand::new("kiri", &["engine", "status", "--json"]))
+        }
+        (RuntimeKind::Kiri, RuntimeAction::Start, _) => {
+            Some(RuntimeCommand::new("kiri", &["engine", "start"]))
+        }
+        (RuntimeKind::Kiri, RuntimeAction::Stop, _) => {
+            Some(RuntimeCommand::new("kiri", &["engine", "stop"]))
         }
 
         // Podman Machine: the VM concept exists only on macOS and Windows.
@@ -261,6 +276,33 @@ pub fn command_for(kind: RuntimeKind, action: RuntimeAction, os: HostOs) -> Opti
     }
 }
 
+const DOCKER_INFO_FORMAT: &str = "{{.ServerVersion}}|{{.OperatingSystem}}";
+
+/// `docker info` against Docker's **own** daemon, whatever the current context
+/// is. Run when the context's answer turned out to be another engine's, so the
+/// Docker row reports Docker.
+pub fn docker_own_detect(os: HostOs) -> RuntimeCommand {
+    let (flag, target) = match os {
+        HostOs::MacOs => ("--context", "desktop-linux"),
+        HostOs::Windows => ("-H", "npipe:////./pipe/docker_engine"),
+        HostOs::Unix => ("-H", "unix:///var/run/docker.sock"),
+    };
+    RuntimeCommand::new(
+        "docker",
+        &[flag, target, "info", "--format", DOCKER_INFO_FORMAT],
+    )
+}
+
+/// Whether a `docker info` was answered by Kiri: the CLI follows its current
+/// context, and the version Kiri emulates is not Docker's to claim.
+pub fn answered_by_kiri(output: &CommandOutput) -> bool {
+    output
+        .stdout
+        .trim()
+        .split_once('|')
+        .is_some_and(|(_, system)| system.eq_ignore_ascii_case("kiri"))
+}
+
 /// Fixed install locations to check before falling back to `PATH`
 /// resolution — the same reason `services::engine::podman_machine_socket`
 /// never shells out to `podman` to find it: dodo launched from
@@ -286,12 +328,32 @@ pub fn candidate_paths(program: &str, os: HostOs) -> Vec<&'static str> {
             "/usr/local/bin/podman",
             "/opt/podman/bin/podman",
         ],
+        ("kiri", HostOs::MacOs) => vec![
+            "/usr/local/bin/kiri",
+            "/opt/homebrew/bin/kiri",
+            "/Applications/Kiri.app/Contents/MacOS/kiri",
+        ],
+        ("kiri", HostOs::Unix) => vec!["/usr/bin/kiri", "/usr/local/bin/kiri"],
         ("kubectl", HostOs::MacOs) => vec!["/opt/homebrew/bin/kubectl", "/usr/local/bin/kubectl"],
         ("osascript", HostOs::MacOs) => vec!["/usr/bin/osascript"],
         ("open", HostOs::MacOs) => vec!["/usr/bin/open"],
         ("systemctl", HostOs::Unix) => vec!["/usr/bin/systemctl", "/bin/systemctl"],
         ("docker", HostOs::Unix) => vec!["/usr/bin/docker", "/usr/local/bin/docker"],
         ("kubectl", HostOs::Unix) => vec!["/usr/local/bin/kubectl", "/usr/bin/kubectl"],
+        _ => Vec::new(),
+    }
+}
+
+/// [`candidate_paths`] for the per-user installs, relative to the home
+/// directory.
+pub fn home_candidate_paths(program: &str, os: HostOs) -> Vec<&'static str> {
+    match (program, os) {
+        ("kiri", HostOs::MacOs) => vec![
+            ".kiri/bin/kiri",
+            "Applications/Kiri.app/Contents/MacOS/kiri",
+        ],
+        // The MSI installs per user, under `%LOCALAPPDATA%`.
+        ("kiri", HostOs::Windows) => vec!["AppData/Local/Kiri/bin/kiri.exe"],
         _ => Vec::new(),
     }
 }
@@ -311,26 +373,44 @@ pub struct CommandOutput {
 pub fn classify(kind: RuntimeKind, output: &CommandOutput) -> (RuntimeStatus, Option<String>) {
     match kind {
         RuntimeKind::Docker => classify_docker(output),
+        RuntimeKind::Kiri => classify_kiri(output),
         RuntimeKind::PodmanMachine => classify_podman_machine(output),
         RuntimeKind::Kubernetes => classify_kubectl(output),
         RuntimeKind::Containerd => classify_systemctl_is_active(output),
     }
 }
 
-/// `docker info --format {{.ServerVersion}}`: success with a version string on
-/// stdout means the daemon answered; any failure (no daemon, wrong context,
-/// permission denied) is read as simply stopped rather than distinguished
-/// further — the same "unreachable is unreachable" simplicity
-/// `DockerError::Unreachable` uses elsewhere in this module.
+/// `docker info --format {{.ServerVersion}}|{{.OperatingSystem}}`: success with
+/// a version on stdout means Docker's daemon answered; any failure (no daemon,
+/// wrong context, permission denied) is read as simply stopped rather than
+/// distinguished further — the same "unreachable is unreachable" simplicity
+/// `DockerError::Unreachable` uses elsewhere in this module. So is an empty
+/// version (an older CLI exits 0 with one) and an answer from Kiri.
 fn classify_docker(output: &CommandOutput) -> (RuntimeStatus, Option<String>) {
-    if !output.success {
+    let stdout = output.stdout.trim();
+    let version = stdout
+        .split_once('|')
+        .map_or(stdout, |(version, _)| version);
+    if !output.success || version.is_empty() || answered_by_kiri(output) {
         return (RuntimeStatus::Stopped, None);
     }
-    let version = output.stdout.trim();
-    (
-        RuntimeStatus::Running,
-        (!version.is_empty()).then(|| version.to_string()),
-    )
+    (RuntimeStatus::Running, Some(version.to_string()))
+}
+
+/// `kiri engine status --json`. The JSON is on stdout whatever the exit code
+/// (`stopped` and `not_running` exit 1). `asleep` is an idle VM the next request
+/// wakes, so it counts as running, as it does for Kiri's own exit code.
+fn classify_kiri(output: &CommandOutput) -> (RuntimeStatus, Option<String>) {
+    let value = serde_json::from_str::<serde_json::Value>(&output.stdout).unwrap_or_default();
+    let version = value
+        .get("version")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+    match value.get("state").and_then(serde_json::Value::as_str) {
+        Some("running" | "asleep") => (RuntimeStatus::Running, version),
+        Some("stopped" | "not_running") => (RuntimeStatus::Stopped, None),
+        _ => (RuntimeStatus::Unknown, None),
+    }
 }
 
 /// `podman machine list --format json`: an array of machine objects, each
@@ -508,6 +588,27 @@ mod tests {
     }
 
     #[test]
+    fn kiri_is_offered_everywhere_and_is_findable_without_a_path() {
+        for os in [HostOs::MacOs, HostOs::Windows, HostOs::Unix] {
+            for (action, last) in [
+                (RuntimeAction::Detect, "--json"),
+                (RuntimeAction::Start, "start"),
+                (RuntimeAction::Stop, "stop"),
+            ] {
+                let command = command_for(RuntimeKind::Kiri, action, os).unwrap();
+                assert_eq!(command.program, "kiri");
+                assert_eq!(command.args.first().map(String::as_str), Some("engine"));
+                assert_eq!(command.args.last().map(String::as_str), Some(last));
+            }
+            assert!(
+                !candidate_paths("kiri", os).is_empty()
+                    || !home_candidate_paths("kiri", os).is_empty()
+            );
+        }
+        assert!(candidate_paths("kiri", HostOs::MacOs).contains(&"/usr/local/bin/kiri"));
+    }
+
+    #[test]
     fn candidate_paths_are_empty_for_unknown_combinations() {
         assert!(candidate_paths("nonexistent-tool", HostOs::MacOs).is_empty());
         assert!(candidate_paths("docker", HostOs::Windows).is_empty());
@@ -535,6 +636,61 @@ mod tests {
         let (status, detail) = classify_docker(&output(false, ""));
         assert_eq!(status, RuntimeStatus::Stopped);
         assert_eq!(detail, None);
+    }
+
+    #[test]
+    fn docker_does_not_claim_the_version_kiri_emulates() {
+        let answer = output(true, "28.0.0|Kiri\n");
+        assert!(answered_by_kiri(&answer));
+        assert_eq!(classify_docker(&answer), (RuntimeStatus::Stopped, None));
+
+        let docker = output(true, "27.3.1|Docker Desktop\n");
+        assert!(!answered_by_kiri(&docker));
+        assert_eq!(classify_docker(&docker).1.as_deref(), Some("27.3.1"));
+        assert_eq!(
+            classify_docker(&output(true, "|\n")).0,
+            RuntimeStatus::Stopped
+        );
+    }
+
+    #[test]
+    fn docker_own_detect_names_dockers_endpoint_on_every_platform() {
+        for (os, target) in [
+            (HostOs::MacOs, "desktop-linux"),
+            (HostOs::Windows, "npipe:////./pipe/docker_engine"),
+            (HostOs::Unix, "unix:///var/run/docker.sock"),
+        ] {
+            let command = docker_own_detect(os);
+            assert_eq!(command.program, "docker");
+            assert_eq!(command.args[1], target);
+        }
+    }
+
+    /// `kiri engine status --json` from Kiri 0.3.4, trimmed.
+    #[test]
+    fn kiri_status_reads_every_state_over_the_exit_code() {
+        let running = r#"{"state":"running","awake":true,"stopped":false,"version":"0.3.4","api_version":"1.48","cpus":4,"containers_running":2,"socket":"/Users/ada/.kiri/run/docker.sock"}"#;
+        assert_eq!(
+            classify_kiri(&output(true, running)),
+            (RuntimeStatus::Running, Some("0.3.4".to_string()))
+        );
+        for (success, state, expected) in [
+            (true, "asleep", RuntimeStatus::Running),
+            (false, "stopped", RuntimeStatus::Stopped),
+            (false, "not_running", RuntimeStatus::Stopped),
+            (true, "hibernating", RuntimeStatus::Unknown),
+        ] {
+            let json = format!(r#"{{"state":"{state}","version":null}}"#);
+            assert_eq!(
+                classify_kiri(&output(success, &json)).0,
+                expected,
+                "{state}"
+            );
+        }
+        assert_eq!(
+            classify_kiri(&output(false, "usage: kiri")).0,
+            RuntimeStatus::Unknown
+        );
     }
 
     #[test]

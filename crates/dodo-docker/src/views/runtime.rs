@@ -1,8 +1,8 @@
 //! The Runtimes page (round 7): automatic detection of the container
-//! runtimes/daemons on this machine — Docker, Podman Machine, Kubernetes,
+//! runtimes/daemons on this machine — Docker, Kiri, Podman Machine, Kubernetes,
 //! containerd — with a Start/Stop button per row.
 //!
-//! The simplest of the five pages: four fixed rows, no search, no selection,
+//! The simplest of the five pages: five fixed rows, no search, no selection,
 //! no keyboard navigation and no detail dialog, so unlike its siblings it
 //! carries no [`KEY_CONTEXT`](crate::KEY_CONTEXT) key bindings at
 //! all — there is nothing here a row-navigation key would do. Detection and
@@ -38,6 +38,7 @@ use crate::state::runtime::RuntimeListState;
 fn runtime_icon(kind: RuntimeKind) -> AppIcon {
     match kind {
         RuntimeKind::Docker => AppIcon::Container,
+        RuntimeKind::Kiri => AppIcon::Zap,
         RuntimeKind::PodmanMachine => AppIcon::HardDrive,
         RuntimeKind::Kubernetes => AppIcon::Network,
         RuntimeKind::Containerd => AppIcon::Layers,

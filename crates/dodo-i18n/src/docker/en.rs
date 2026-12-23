@@ -171,6 +171,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::FilterAll => "All".into(),
         Text::FilterStopped => "Stopped".into(),
         Text::Podman => "Podman".into(),
+        Text::Kiri => "Kiri".into(),
         Text::ColumnCpuMem => "CPU / Mem".into(),
         Text::TabLogs => "Logs".into(),
         Text::TabEnv => "Env".into(),

@@ -15,10 +15,11 @@ the files.
 
 Six things about the module that are not obvious from any one file:
 
-- **Engine discovery is hand-rolled per platform because bollard's is not enough.**
-  `services/engine.rs::connect()` carries the numbered order (DOCKER_HOST → `/var/run/docker.sock`
-  → macOS `podman machine` → bollard's Podman defaults) and the reasons inline; read it before
-  touching connection behaviour. The two traps it encodes: `/var/run/docker.sock` is often a
+- **Engine discovery is hand-rolled because bollard's is not enough.**
+  `services/endpoint.rs` resolves the host the CLI would use (`DOCKER_HOST` → `DOCKER_CONTEXT` →
+  `currentContext`); when that selects nothing usable, `services/engine.rs::connect_by_probing()`
+  carries the fallback order and the reasons inline. Read both before touching connection
+  behaviour. The two traps the probes encode: `/var/run/docker.sock` is often a
   *dangling* symlink on a Mac that once ran Docker Desktop, and `connect_with_podman_defaults()`
   only probes Linux paths, so it never finds the per-user
   `$TMPDIR/podman/podman-machine-default-api.sock` a macOS `podman machine` actually listens on.

@@ -34,10 +34,11 @@
 //! # Connection resolution
 //!
 //! [`engine::BollardEngine`] resolves a daemon the way the Docker CLI does:
-//! honour `DOCKER_HOST` if set, otherwise fall back per platform — on unix the
-//! standard Docker socket at `/var/run/docker.sock` and then the Podman default
-//! socket, on Windows the default `//./pipe/docker_engine` named pipe (bollard
-//! has no Windows Podman probing; Podman there is reached via `DOCKER_HOST`).
+//! `DOCKER_HOST`, then the Docker context (`endpoint`), and only then probes
+//! per platform — on unix the well-known Docker, Podman and Kiri sockets, on
+//! Windows the default `//./pipe/docker_engine` named pipe (bollard has no
+//! Windows Podman probing; Podman there is reached via a context or
+//! `DOCKER_HOST`).
 //! `engine::connect` is `#[cfg]`-split accordingly. Building a
 //! connection does not prove the daemon is up — that only shows on the first
 //! call — so an unreachable daemon surfaces as a [`DockerError::Unreachable`]
@@ -57,6 +58,7 @@
 //! implementation (including a test fake) carry process-spawning it does not
 //! need.
 
+mod endpoint;
 pub mod engine;
 pub mod runtime;
 

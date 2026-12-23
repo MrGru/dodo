@@ -39,7 +39,7 @@ use crate::models::status::ContainerStatus;
 use crate::models::time::parse_rfc3339_to_unix;
 use crate::models::usage::{ContainerUsage, ContainerUsageEntry};
 use crate::models::volume::Volume;
-use crate::services::{DockerEngine, DockerError};
+use crate::services::{DockerEngine, DockerError, endpoint};
 
 /// The standard Docker socket, tried when `DOCKER_HOST` is not set. Unix only:
 /// on Windows the equivalent step is a named pipe, whose default path bollard
@@ -135,24 +135,29 @@ impl Default for BollardEngine {
     }
 }
 
-/// Resolves a daemon the way the Docker CLI does, in the order the round-1 brief
-/// specifies: honour `DOCKER_HOST`, then the standard Docker socket, then — on
-/// macOS — a running `podman machine`, then the Podman default socket. Building
-/// the client does not contact the daemon, so a down engine is not caught here —
-/// the first call reports it.
+/// Resolves a daemon the way the Docker CLI does: the host `DOCKER_HOST` or the
+/// current context selects ([`endpoint::selected_host`]), else whatever
+/// [`connect_by_probing`] finds. Building the client does not contact the
+/// daemon, so a down engine is not caught here — the first call reports it.
+fn connect() -> Result<Docker, DockerError> {
+    match endpoint::selected_host() {
+        // Picks the connector by scheme (unix socket / named pipe / http).
+        Some(host) => Docker::connect_with_host(&host).map_err(unreachable),
+        None => connect_by_probing(),
+    }
+}
+
+/// The fallbacks for when nothing selects a host: the standard Docker socket,
+/// Docker Desktop's, then — on macOS — a running `podman machine`, Kiri's
+/// socket, and the Podman default socket.
 ///
 /// The socket steps are platform-specific, so the function is split per target:
 /// `connect_with_unix` and `connect_with_podman_defaults` only exist in bollard's
 /// `#[cfg(unix)]` impl, and `connect_with_named_pipe_defaults` only in its
-/// `#[cfg(windows)]` one. Step 1 is identical on both and stays shared.
+/// `#[cfg(windows)]` one.
 #[cfg(unix)]
-fn connect() -> Result<Docker, DockerError> {
-    // 1. An explicit DOCKER_HOST wins; `connect_with_defaults` reads it and picks
-    //    the right connector (unix socket / named pipe / http) itself.
-    if let Some(docker) = connect_with_docker_host() {
-        return docker;
-    }
-    // 2. The standard Docker socket, if it is there. `exists()` follows symlinks,
+fn connect_by_probing() -> Result<Docker, DockerError> {
+    // 1. The standard Docker socket, if it is there. `exists()` follows symlinks,
     //    which is what we want: on a Mac that once ran Docker Desktop
     //    `/var/run/docker.sock` survives as a symlink to a `~/.docker/run/…` target
     //    that is gone, and a dangling link must not shadow the steps below.
@@ -160,26 +165,26 @@ fn connect() -> Result<Docker, DockerError> {
         return Docker::connect_with_unix(DOCKER_SOCKET, CONNECT_TIMEOUT, API_DEFAULT_VERSION)
             .map_err(unreachable);
     }
-    // 2b. macOS only: Docker Desktop's own per-user socket. Recent Docker
+    // 1b. macOS only: Docker Desktop's own per-user socket. Recent Docker
     //     Desktop builds no longer symlink `/var/run/docker.sock` unless
     //     "Allow the default Docker socket to be used" is turned on in
     //     Settings, so a stock install is only reachable through its
     //     `desktop-linux` context, whose endpoint is always
-    //     `~/.docker/run/docker.sock` — step 2 above misses it entirely.
+    //     `~/.docker/run/docker.sock` — step 1 above misses it entirely.
     #[cfg(target_os = "macos")]
-    if let Some(socket) = docker_desktop_macos_socket() {
+    if let Some(socket) = home_socket(".docker/run/docker.sock") {
         return Docker::connect_with_unix(&socket, CONNECT_TIMEOUT, API_DEFAULT_VERSION)
             .map_err(unreachable);
     }
-    // 3. macOS only: a running `podman machine`. Podman has no native macOS
+    // 2. macOS only: a running `podman machine`. Podman has no native macOS
     //    daemon — it runs the engine inside a VM and publishes its
     //    Docker-compatible API socket under `$TMPDIR/podman/`, a per-user path
     //    like `/var/folders/…/T/podman/podman-machine-default-api.sock`.
     //    `connect_with_podman_defaults` in step 4 cannot find it: it only probes
     //    the Linux rootless/system locations (`$XDG_RUNTIME_DIR/podman/podman.sock`,
     //    `/run/user/$UID/podman/podman.sock`, `/run/podman/podman.sock`) before
-    //    falling back to the Docker socket already ruled out in step 2. Hence the
-    //    explicit probe here, after step 2 so a real Docker Desktop socket still
+    //    falling back to the Docker socket already ruled out in step 1. Hence the
+    //    explicit probe here, after step 1 so a real Docker Desktop socket still
     //    wins. The socket speaks the Docker API, so the ordinary unix connector
     //    applies; a stopped machine leaves the file behind, and connecting to it
     //    surfaces the normal "engine unreachable" error on the first call.
@@ -188,21 +193,23 @@ fn connect() -> Result<Docker, DockerError> {
         return Docker::connect_with_unix(&socket, CONNECT_TIMEOUT, API_DEFAULT_VERSION)
             .map_err(unreachable);
     }
+    // 3. Kiri's socket, for a Kiri install with no context selected.
+    if let Some(socket) = home_socket(".kiri/run/docker.sock") {
+        return Docker::connect_with_unix(&socket, CONNECT_TIMEOUT, API_DEFAULT_VERSION)
+            .map_err(unreachable);
+    }
     // 4. Otherwise fall back to Podman's default socket probing, which is what
     //    finds a Linux user's Podman.
     Docker::connect_with_podman_defaults().map_err(unreachable)
 }
 
-/// Docker Desktop's own socket on macOS, at `~/.docker/run/docker.sock`. This is
-/// where the `desktop-linux` context always points, regardless of whether the
-/// legacy `/var/run/docker.sock` compat symlink is enabled in Settings, so it is
-/// the socket a stock install is actually reachable through. Existence is
-/// checked rather than dialled blind so a machine that never ran Docker Desktop
-/// still falls through to the podman steps below.
-#[cfg(target_os = "macos")]
-fn docker_desktop_macos_socket() -> Option<String> {
+/// `$HOME/<relative>`, if a socket is there. Existence is checked rather than
+/// dialled blind so a machine without that runtime falls through to the next
+/// step.
+#[cfg(unix)]
+fn home_socket(relative: &str) -> Option<String> {
     let home = std::env::var_os("HOME")?;
-    let socket = Path::new(&home).join(".docker/run/docker.sock");
+    let socket = Path::new(&home).join(relative);
     if !socket.exists() {
         return None;
     }
@@ -246,32 +253,17 @@ fn select_podman_api_socket(names: &[String]) -> Option<&str> {
 }
 
 #[cfg(windows)]
-fn connect() -> Result<Docker, DockerError> {
-    // 1. An explicit DOCKER_HOST wins; `connect_with_defaults` reads it and picks
-    //    the right connector (named pipe / http) itself.
-    if let Some(docker) = connect_with_docker_host() {
-        return docker;
-    }
-    // 2. Otherwise the default Docker named pipe (`//./pipe/docker_engine`),
-    //    which is what Docker Desktop listens on. This is the Windows counterpart
-    //    of the unix-socket step, and it needs no existence check — bollard fails
-    //    the connection if the pipe is absent.
+fn connect_by_probing() -> Result<Docker, DockerError> {
+    // The default Docker named pipe (`//./pipe/docker_engine`), which is what
+    // Docker Desktop listens on. This is the Windows counterpart of the
+    // unix-socket steps, and it needs no existence check — bollard fails the
+    // connection if the pipe is absent.
     //
-    // There is no step 3 here: bollard has no Windows equivalent of
+    // There is nothing after it: bollard has no Windows equivalent of
     // `connect_with_podman_defaults`, whose probing is entirely about unix socket
-    // paths (`$XDG_RUNTIME_DIR/podman/podman.sock` and friends). Podman on Windows
-    // runs in a WSL machine and is reached through DOCKER_HOST, i.e. step 1.
+    // paths (`$XDG_RUNTIME_DIR/podman/podman.sock` and friends). Podman and Kiri
+    // on Windows are reached through their context or `DOCKER_HOST`.
     Docker::connect_with_named_pipe_defaults().map_err(unreachable)
-}
-
-/// Step 1 of [`connect`], shared by both platforms: `DOCKER_HOST`, if set and
-/// non-empty, wins over any socket probing. `None` means it was not set, so the
-/// caller should carry on with its own platform's fallbacks.
-fn connect_with_docker_host() -> Option<Result<Docker, DockerError>> {
-    if std::env::var_os("DOCKER_HOST").is_some_and(|value| !value.is_empty()) {
-        return Some(Docker::connect_with_defaults().map_err(unreachable));
-    }
-    None
 }
 
 fn unreachable(error: bollard::errors::Error) -> DockerError {
@@ -357,9 +349,12 @@ impl DockerEngine for BollardEngine {
                 .components
                 .iter()
                 .flatten()
-                .map(|component| component.name.as_str());
+                .map(|component| (component.name.as_str(), component.version.as_str()));
             Ok(EngineInfo::from_names(
-                platform.into_iter().chain(components),
+                platform
+                    .map(|name| (name, ""))
+                    .into_iter()
+                    .chain(components),
                 version.version.as_deref(),
             ))
         })

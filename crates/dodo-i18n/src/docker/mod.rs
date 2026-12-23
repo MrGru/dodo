@@ -211,6 +211,8 @@ pub enum Text {
     FilterStopped,
     /// The engine tag when the socket is Podman's. A product name.
     Podman,
+    /// The engine tag and runtime row for Kiri. A product name.
+    Kiri,
     /// The combined live-usage column header.
     ColumnCpuMem,
     /// The drawer's log tab.
