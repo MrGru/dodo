@@ -280,7 +280,9 @@ impl Strip {
         Tab::new()
             .aria_label(label.clone())
             .selected(ix == group.active_ix())
-            .h(px(HEIGHT))
+            // The library sets a height of its own after the caller's; this one
+            // reaches the strip's rule, so the underline sits on it.
+            .min_h(px(HEIGHT - 1.))
             .px_1()
             .children(title)
             .on_click({
