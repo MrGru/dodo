@@ -647,7 +647,7 @@ Two things about the styling that are easy to get wrong:
   (`outline_background(_, Active)`), which is not a selection anybody reads at a glance. The group
   applies its own variant to children *only when it has one*, so leaving the group's variant unset
   lets the chosen child carry `.primary()` while the rest stay `Default` — a strong selection
-  inside an intact frame. `dodo-mermaid`'s `render_mode_toggle` is the worked example.
+  inside an intact frame. In a tool screen, reach for `dodo_ui::segmented` instead of either.
 
 `Selectable` (`.selected(bool)`) is `gpui_component::Selectable`, not a `Button` inherent method,
 and it also sets `aria_selected` — which is the whole accessibility story once the labels are gone.

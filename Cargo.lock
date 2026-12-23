@@ -1926,6 +1926,7 @@ version = "0.1.0"
 dependencies = [
  "dodo-app-icon",
  "dodo-i18n",
+ "dodo-ui",
  "gpui-kit",
  "mermaid-rs-renderer",
 ]

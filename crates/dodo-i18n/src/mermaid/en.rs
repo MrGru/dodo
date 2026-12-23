@@ -61,7 +61,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::ThemeResetFieldTooltip => "Back to the preset default".into(),
         Text::ThemeResetAll => "Reset every field".into(),
         Text::ThemeDiagramSpecificNote => {
-            "Sequence, Git and pie styles follow the preset and are not edited here.".into()
+            "Git, pie and other special styles follow the preset and are not edited here.".into()
         }
     }
 }

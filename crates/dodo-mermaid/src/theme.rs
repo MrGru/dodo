@@ -92,17 +92,22 @@
 //!
 //! # Drawn on dodo's own ground
 //!
-//! Following the appearance means the appearance's preset **on the preview
-//! pane's own background**, not on the preset's page colour. The renderer
-//! paints its `background` as an opaque rectangle under the whole diagram,
-//! and `Theme::dark()`'s is `#333333` — a warm grey slab in the middle of a
-//! cool-toned dark theme, which is the clash this rule exists to remove.
-//! [`TabTheme::resolve`] substitutes the ground the view passes it, and
-//! [`ThemeDefaults::on_ground`] makes the panel show the same value. An
-//! opaque ground rather than `none`, because the renderer also fills a
-//! state's end marker and an ER table body with `background`, and because a
-//! copied SVG should carry the page it was drawn on. A tab pinned to a preset
-//! keeps the preset's own page: that is the look its user chose.
+//! Following the appearance means the appearance's preset **in dodo's own
+//! colours**, not on the preset's page. The renderer paints its `background`
+//! as an opaque rectangle under the whole diagram, and `Theme::dark()`'s is
+//! `#333333` with olive-grey shapes — a warm slab in the middle of a
+//! cool-toned dark theme, which is the clash this rule exists to remove. A
+//! [`Ground`] is the page, the shapes, the text and the lines the view reads
+//! off the active theme; [`TabTheme::resolve`] substitutes it, and
+//! [`ThemeDefaults::on_ground`] makes the panel show the same values. The page
+//! is opaque rather than `none`, because the renderer also fills a state's end
+//! marker and an ER table body with `background`, and because a copied SVG
+//! should carry the page it was drawn on. A tab pinned to a preset keeps the
+//! preset's own look: that is what its user chose.
+//!
+//! A sequence diagram's actors are not a general field — the renderer keeps
+//! their colours apart — so on dodo's ground, and only there, they borrow the
+//! shapes' ([`MermaidTheme::on_ground`]).
 
 use std::collections::BTreeMap;
 
@@ -326,13 +331,24 @@ pub(crate) enum ThemeFieldError {
 /// renderer's type (see the module doc). It is also what lets the tests below
 /// build a preset out of thin air.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ThemeDefaults([String; ThemeField::COUNT]);
+pub(crate) struct ThemeDefaults {
+    values: [String; ThemeField::COUNT],
+    /// The fields [`Self::on_ground`] replaced, which pinning a tab keeps.
+    ground: Vec<ThemeField>,
+}
+
+/// The colours a tab following dodo's appearance is drawn in: general fields
+/// and their values, read off the active theme by the view.
+pub(crate) type Ground = [(ThemeField, String)];
 
 impl ThemeDefaults {
     /// `values` are in [`ThemeField::ALL`] order — an array, so a field added
     /// to the enum stops this compiling until its default is supplied.
     pub(crate) fn new(values: [String; ThemeField::COUNT]) -> Self {
-        Self(values)
+        Self {
+            values,
+            ground: Vec::new(),
+        }
     }
 
     /// `field`'s value in this preset, exactly as the renderer states it.
@@ -343,15 +359,17 @@ impl ThemeDefaults {
     /// must be the one it shipped with. Canonicalising happens only when
     /// comparing ([`TabTheme::set`]) or when a swatch has to be painted.
     pub(crate) fn get(&self, field: ThemeField) -> &str {
-        &self.0[field.index()]
+        &self.values[field.index()]
     }
 
     /// This table as a tab that follows dodo's appearance sees it: the
-    /// preset's values, drawn on the preview pane's own `ground` rather than
-    /// on the preset's page colour. See the module doc's *drawn on dodo's own
-    /// ground*.
-    pub(crate) fn on_ground(mut self, ground: &str) -> Self {
-        self.0[ThemeField::Background.index()] = ground.to_string();
+    /// preset's values with `ground`'s over them. See the module doc's *drawn
+    /// on dodo's own ground*.
+    pub(crate) fn on_ground(mut self, ground: &Ground) -> Self {
+        for (field, value) in ground {
+            self.values[field.index()] = value.clone();
+            self.ground.push(*field);
+        }
         self
     }
 }
@@ -369,6 +387,7 @@ pub struct MermaidTheme {
     preset: MermaidThemePreset,
     /// A `BTreeMap` so iteration — and therefore [`Hash`] — is deterministic.
     overrides: BTreeMap<ThemeField, String>,
+    on_ground: bool,
 }
 
 impl Default for MermaidTheme {
@@ -387,12 +406,19 @@ impl MermaidTheme {
         Self {
             preset,
             overrides: BTreeMap::new(),
+            on_ground: false,
         }
     }
 
     /// The preset this theme starts from.
     pub(crate) fn base(&self) -> MermaidThemePreset {
         self.preset
+    }
+
+    /// Whether this is drawn in dodo's own colours rather than the preset's,
+    /// which is when a sequence diagram's actors are coloured as shapes.
+    pub(crate) fn on_ground(&self) -> bool {
+        self.on_ground
     }
 
     /// The changes to apply on top of it, in [`ThemeField`] order.
@@ -411,6 +437,9 @@ pub(crate) struct TabTheme {
     /// for why an explicit choice is the only thing that pins it.
     preset: Option<MermaidThemePreset>,
     overrides: BTreeMap<ThemeField, String>,
+    /// A pinned tab that was following the appearance when its first field was
+    /// changed, and so still carries dodo's ground in its overrides.
+    kept_ground: bool,
 }
 
 impl TabTheme {
@@ -431,6 +460,7 @@ impl TabTheme {
     /// asked for, not a snapshot of the preset they were made against.
     pub(crate) fn choose_preset(&mut self, preset: MermaidThemePreset) {
         self.preset = Some(preset);
+        self.kept_ground = false;
     }
 
     /// Un-pins the tab, so it follows dodo's appearance again. Overrides
@@ -476,8 +506,8 @@ impl TabTheme {
     ///    was still following the app. See the module doc for why the
     ///    alternative surprises people. Pinning keeps the ground the tab was
     ///    drawn on — `defaults` for a following tab is
-    ///    [`ThemeDefaults::on_ground`]'s — as a `Background` override, so
-    ///    changing one colour does not also swap the page under the diagram.
+    ///    [`ThemeDefaults::on_ground`]'s — as overrides, so changing one
+    ///    colour does not also swap every other.
     pub(crate) fn set(
         &mut self,
         field: ThemeField,
@@ -496,12 +526,11 @@ impl TabTheme {
         self.overrides.insert(field, canonical);
         if self.preset.is_none() {
             self.preset = Some(appearance);
-            if let Ok(ground) =
-                ThemeField::Background.canonical(defaults.get(ThemeField::Background))
-            {
-                self.overrides
-                    .entry(ThemeField::Background)
-                    .or_insert(ground);
+            self.kept_ground = !defaults.ground.is_empty();
+            for field in &defaults.ground {
+                if let Ok(value) = field.canonical(defaults.get(*field)) {
+                    self.overrides.entry(*field).or_insert(value);
+                }
             }
         }
         Ok(())
@@ -519,21 +548,23 @@ impl TabTheme {
     /// picker's first entry for that. One control, one effect.
     pub(crate) fn reset_overrides(&mut self) {
         self.overrides.clear();
+        self.kept_ground = false;
     }
 
     /// The theme a render should actually use, with "follow the appearance"
-    /// already resolved away — the appearance's preset, on `ground` unless the
-    /// user moved `Background` themselves. A pinned tab ignores `ground`.
-    pub(crate) fn resolve(&self, appearance: MermaidThemePreset, ground: &str) -> MermaidTheme {
+    /// already resolved away — the appearance's preset on `ground`, except for
+    /// what the user moved themselves. A pinned tab ignores `ground`.
+    pub(crate) fn resolve(&self, appearance: MermaidThemePreset, ground: &Ground) -> MermaidTheme {
         let mut overrides = self.overrides.clone();
         if self.follows_appearance() {
-            overrides
-                .entry(ThemeField::Background)
-                .or_insert_with(|| ground.to_string());
+            for (field, value) in ground {
+                overrides.entry(*field).or_insert_with(|| value.clone());
+            }
         }
         MermaidTheme {
             preset: self.base(appearance),
             overrides,
+            on_ground: self.follows_appearance() || self.kept_ground,
         }
     }
 }
@@ -784,9 +815,13 @@ mod tests {
     /// The preview pane's ground, as the view would pass it.
     const GROUND: &str = "#121621";
 
+    fn ground() -> [(ThemeField, String); 1] {
+        [(ThemeField::Background, GROUND.to_string())]
+    }
+
     #[test]
     fn a_following_tab_is_drawn_on_the_ground_not_the_presets_page() {
-        let resolved = TabTheme::default().resolve(MermaidThemePreset::Dark, GROUND);
+        let resolved = TabTheme::default().resolve(MermaidThemePreset::Dark, &ground());
         assert_eq!(
             resolved.overrides().collect::<Vec<_>>(),
             vec![(ThemeField::Background, GROUND)]
@@ -797,7 +832,7 @@ mod tests {
     fn a_pinned_tab_keeps_its_presets_own_page() {
         let mut theme = TabTheme::default();
         theme.choose_preset(MermaidThemePreset::Dark);
-        let resolved = theme.resolve(MermaidThemePreset::Dark, GROUND);
+        let resolved = theme.resolve(MermaidThemePreset::Dark, &ground());
         assert_eq!(resolved.overrides().count(), 0);
     }
 
@@ -807,7 +842,7 @@ mod tests {
     /// preset's.
     #[test]
     fn pinning_a_following_tab_keeps_the_ground_it_was_drawn_on() {
-        let defaults = defaults().on_ground(GROUND);
+        let defaults = defaults().on_ground(&ground());
         let mut theme = TabTheme::default();
         assert_eq!(theme.value(ThemeField::Background, &defaults), GROUND);
 
@@ -820,7 +855,8 @@ mod tests {
             )
             .unwrap();
         assert!(!theme.follows_appearance());
-        let resolved = theme.resolve(MermaidThemePreset::Dark, "#000000");
+        let resolved = theme.resolve(MermaidThemePreset::Dark, &[]);
+        assert!(resolved.on_ground());
         assert!(
             resolved
                 .overrides()
@@ -1173,7 +1209,7 @@ mod tests {
         let defaults = defaults();
         let mut theme = TabTheme::default();
         assert_eq!(
-            theme.resolve(MermaidThemePreset::Dark, GROUND).base(),
+            theme.resolve(MermaidThemePreset::Dark, &ground()).base(),
             MermaidThemePreset::Dark
         );
 
@@ -1185,7 +1221,7 @@ mod tests {
                 &defaults,
             )
             .unwrap();
-        let resolved = theme.resolve(MermaidThemePreset::Modern, GROUND);
+        let resolved = theme.resolve(MermaidThemePreset::Modern, &ground());
         assert_eq!(resolved.base(), MermaidThemePreset::Dark);
         assert_eq!(
             resolved.overrides().collect::<Vec<_>>(),
@@ -1208,8 +1244,8 @@ mod tests {
         };
 
         let defaults = defaults();
-        let modern = TabTheme::default().resolve(MermaidThemePreset::Modern, GROUND);
-        let dark = TabTheme::default().resolve(MermaidThemePreset::Dark, GROUND);
+        let modern = TabTheme::default().resolve(MermaidThemePreset::Modern, &ground());
+        let dark = TabTheme::default().resolve(MermaidThemePreset::Dark, &ground());
         assert_ne!(hash(&modern), hash(&dark));
 
         let mut tweaked = TabTheme::default();
@@ -1223,7 +1259,7 @@ mod tests {
             .unwrap();
         assert_ne!(
             hash(&modern),
-            hash(&tweaked.resolve(MermaidThemePreset::Modern, GROUND))
+            hash(&tweaked.resolve(MermaidThemePreset::Modern, &ground()))
         );
     }
 
@@ -1240,7 +1276,7 @@ mod tests {
                     .set(field, "#abcdef", MermaidThemePreset::Modern, &defaults)
                     .unwrap();
             }
-            theme.resolve(MermaidThemePreset::Modern, GROUND)
+            theme.resolve(MermaidThemePreset::Modern, &ground())
         };
         assert_eq!(
             build([ThemeField::PrimaryColor, ThemeField::Background]),

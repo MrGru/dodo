@@ -216,7 +216,11 @@ const STATUS_BAR_HEIGHT: f32 = 26.;
 fn edge_to_edge(view: View) -> bool {
     matches!(
         view,
-        View::ApiExplorer | View::Docker | View::Database | View::Diagram
+        View::ApiExplorer
+            | View::Docker
+            | View::Database
+            | View::Diagram
+            | View::Mermaid
     )
 }
 

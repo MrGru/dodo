@@ -132,12 +132,34 @@ fn write_field(theme: &mut Theme, field: ThemeField, value: &str) {
 /// `sequence_*`, `git_*` and `pie_*` value — are carried through untouched,
 /// which is what "the diagram-specific groups follow the preset" means in
 /// code. There is no second table of defaults anywhere in this crate.
+///
+/// The one exception is a sequence diagram on dodo's own ground, whose actors
+/// take the shapes' colours: see [`crate::theme`]'s *drawn on dodo's own
+/// ground*.
 fn renderer_theme(theme: &MermaidTheme) -> Theme {
     let mut resolved = renderer_preset(theme.base());
     for (field, value) in theme.overrides() {
         write_field(&mut resolved, field, value);
     }
+    if theme.on_ground() {
+        resolved.sequence_actor_fill = resolved.primary_color.clone();
+        resolved.sequence_actor_border = resolved.primary_border_color.clone();
+        resolved.sequence_actor_line = resolved.line_color.clone();
+        resolved.sequence_note_fill = resolved.cluster_background.clone();
+        resolved.sequence_note_border = resolved.cluster_border.clone();
+        resolved.sequence_activation_fill = resolved.primary_color.clone();
+        resolved.sequence_activation_border = resolved.primary_border_color.clone();
+    }
     resolved
+}
+
+/// `svg` with the page under the diagram taken out, for a preview whose pane
+/// is that page already and has a dot grid to show through.
+///
+/// The page is the first `<rect>` the renderer writes. An SVG that does not
+/// start that way comes back as it was: drawn on its own ground, not broken.
+pub(crate) fn without_page(svg: &str, page: &str) -> String {
+    svg.replacen(&format!("fill=\"{page}\"/>"), "fill=\"none\"/>", 1)
 }
 
 /// One successful render: the SVG text, plus the three timings the upstream
@@ -242,7 +264,7 @@ mod tests {
             tab.set(*field, value, preset, &defaults)
                 .unwrap_or_else(|error| panic!("{field:?} rejected {value:?}: {error:?}"));
         }
-        tab.resolve(preset, "#000000")
+        tab.resolve(preset, &[])
     }
 
     /// The `#333` clash, asserted on the SVG it was made of: a tab following
@@ -250,13 +272,53 @@ mod tests {
     /// preset's own grey appears nowhere.
     #[test]
     fn a_following_tab_paints_the_ground_not_the_dark_presets_grey() {
-        let theme = TabTheme::default().resolve(MermaidThemePreset::Dark, "#121621");
+        let theme = TabTheme::default().resolve(MermaidThemePreset::Dark, &ground());
         let svg = renderer()
             .render("flowchart LR\n  A --> B\n", theme)
             .expect("renders")
             .svg;
         assert!(svg.contains("fill=\"#121621\""), "{svg}");
         assert!(!svg.contains("#333333"), "{svg}");
+    }
+
+    fn ground() -> [(ThemeField, String); 2] {
+        [
+            (ThemeField::Background, "#121621".to_string()),
+            (ThemeField::PrimaryColor, "#171C29".to_string()),
+        ]
+    }
+
+    /// The same clash one level up: actors are not a general field, so a
+    /// ground that stopped at those would leave them the preset's olive.
+    #[test]
+    fn a_following_sequence_diagram_draws_its_actors_on_the_ground_too() {
+        let source = "sequenceDiagram\n  Alice->>Bob: Hello\n";
+        let render = |theme| renderer().render(source, theme).expect("renders").svg;
+
+        let following = render(TabTheme::default().resolve(MermaidThemePreset::Dark, &ground()));
+        assert!(following.contains("#171C29"), "{following}");
+        assert!(!following.contains("#1f2020"), "{following}");
+
+        let pinned = render(MermaidTheme::preset(MermaidThemePreset::Dark));
+        assert!(pinned.contains("#1f2020"), "{pinned}");
+    }
+
+    #[test]
+    fn taking_the_page_out_leaves_the_rest_of_the_diagram() {
+        for template in crate::templates::MermaidTemplate::ALL {
+            let theme = TabTheme::default().resolve(MermaidThemePreset::Dark, &ground());
+            let svg = renderer()
+                .render(template.source(), theme)
+                .expect("renders")
+                .svg;
+            let bare = without_page(&svg, "#121621");
+            let page = svg.find("<rect").expect("a page");
+            assert_eq!(bare[..page], svg[..page]);
+            assert!(
+                bare[page..].split_once("/>").unwrap().0.ends_with("none\""),
+                "{template:?}: {bare}"
+            );
+        }
     }
 
     #[test]

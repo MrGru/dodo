@@ -61,7 +61,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::ThemeResetFieldTooltip => "Trở về giá trị mặc định".into(),
         Text::ThemeResetAll => "Đặt lại mọi mục".into(),
         Text::ThemeDiagramSpecificNote => {
-            "Kiểu của sơ đồ trình tự, Git và hình quạt theo bộ dựng sẵn, không chỉnh ở đây.".into()
+            "Kiểu Git, hình quạt và các kiểu riêng khác theo bộ dựng sẵn, không chỉnh ở đây.".into()
         }
     }
 }

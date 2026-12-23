@@ -21,6 +21,7 @@ description = "dodo's Mermaid rendering service: source in, SVG out, through an 
 mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 dodo-app-icon = { path = "../dodo-app-icon" }
 dodo-i18n = { path = "../dodo-i18n", features = ["gpui"] }
+dodo-ui = { path = "../dodo-ui" }
 gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
 
 [[example]]

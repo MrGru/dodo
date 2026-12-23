@@ -84,10 +84,10 @@
 //! # Zoom is relative to fit, not absolute pixels
 //!
 //! [`MermaidTab::zoom`] is a multiplier over "fit the container", not over the
-//! image's raw pixel size: `1.0` always means exactly fit, whatever the
-//! preview pane's current size is. That is what makes "auto-fit on first
-//! render, preserve zoom across later edits, Cmd-0 resets to fit" — the
-//! workspace plan's phase-4 rule — three lines instead of a stored fit
+//! image's raw pixel size: `1.0` always means fit — the largest size, up to
+//! the diagram's own, that the preview pane has room for. That is what makes
+//! "auto-fit on first render, preserve zoom across later edits, Cmd-0 resets
+//! to fit" — the workspace plan's phase-4 rule — three lines instead of a stored fit
 //! computation: a brand-new tab's `zoom` defaults to `1.0` and is never
 //! touched by [`MermaidView::schedule_render`], so it reads as "fit" until the
 //! user explicitly changes it, and resetting is just setting it back to `1.0`.
@@ -123,9 +123,9 @@ use std::time::Duration;
 
 use dodo_app_icon::AppIcon;
 
-use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants};
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
-use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState};
+use gpui_kit::component::input::{EditorState, Input, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
@@ -135,7 +135,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::{Language, LanguageExt, Str, mermaid, t};
-use crate::render::{DefaultMermaidRenderer, MermaidRenderer, preset_defaults};
+use crate::render::{DefaultMermaidRenderer, MermaidRenderer, preset_defaults, without_page};
 use crate::templates::{self, MermaidTemplate};
 use crate::theme::{
     self, MermaidTheme, MermaidThemePreset, TabTheme, ThemeDefaults, ThemeField, ThemeFieldKind,
@@ -161,6 +161,9 @@ const SPINNER_THRESHOLD: Duration = Duration::from_millis(150);
 /// density is 4x — enough headroom that a moderate zoom stays crisp without a
 /// re-rasterise.
 const PREVIEW_SCALE: f32 = 2.0;
+
+/// The room a diagram drawn to fit leaves between itself and the pane's edges.
+const PREVIEW_PADDING: f32 = 20.;
 
 /// How far a floating control is inset from its pane's right edge when the
 /// pane is the editor.
@@ -505,7 +508,7 @@ impl MermaidView {
     /// [`MermaidTab::last_rendered_key`] — see its own doc.
     fn schedule_render(&mut self, id: u64, cx: &mut Context<Self>) {
         let appearance = Self::appearance_preset(cx);
-        let ground = cx.theme().background;
+        let ground = ground(cx);
         let Some(tab) = self.tab_mut(id) else {
             return;
         };
@@ -516,11 +519,12 @@ impl MermaidView {
         // is also correct rather than merely convenient — every theme change
         // re-enters this method and replaces the task, so the theme at
         // schedule time is always the theme at expiry.
-        let theme = tab.theme.resolve(appearance, &ground.to_hex());
-        tab.scheduled_look = Some((
-            theme.base(),
-            tab.theme.follows_appearance().then_some(ground),
-        ));
+        let theme = tab.theme.resolve(appearance, &hexes(ground));
+        let follows = tab.theme.follows_appearance();
+        tab.scheduled_look = Some((theme.base(), follows.then_some(ground)));
+        // The page a following tab is drawn on is the pane itself, so the
+        // preview leaves it out and lets the dot grid through.
+        let page = follows.then(|| cx.theme().background.to_hex());
 
         tab.render_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(DEBOUNCE).await;
@@ -588,9 +592,13 @@ impl MermaidView {
                                 .try_into()
                                 .unwrap_or(u64::MAX),
                         );
+                        let drawn = page.as_ref().map(|page| without_page(&rendered.svg, page));
                         tab.rendered_image = cx
                             .svg_renderer()
-                            .render_single_frame(rendered.svg.as_bytes(), PREVIEW_SCALE)
+                            .render_single_frame(
+                                drawn.as_ref().unwrap_or(&rendered.svg).as_bytes(),
+                                PREVIEW_SCALE,
+                            )
                             .ok();
                         tab.rendered_svg = Some(rendered.svg);
                     }
@@ -664,7 +672,7 @@ impl MermaidView {
         let appearance = Self::appearance_preset(cx);
         match self.tabs.get(self.active) {
             Some(tab) => look(&tab.theme, appearance, cx),
-            None => (appearance, Some(cx.theme().background)),
+            None => (appearance, Some(ground(cx))),
         }
     }
 
@@ -677,7 +685,7 @@ impl MermaidView {
         let (base, ground) = look;
         let defaults = preset_defaults(base);
         let defaults = match ground {
-            Some(ground) => defaults.on_ground(&ground.to_hex()),
+            Some(ground) => defaults.on_ground(&hexes(ground)),
             None => defaults,
         };
         self.theme_defaults = Some((look, defaults));
@@ -996,26 +1004,31 @@ impl MermaidView {
     /// floating button ([`Self::render_template_menu`]) where they append into
     /// the document instead of demanding a tab of their own.
     fn render_tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        h_flex()
-            .items_center()
-            .gap_1()
+        // The tabs scroll and the "+" does not, so a full strip never hides it.
+        let tabs = h_flex()
+            .id("mermaid-tabs")
+            .min_w_0()
+            .gap_3()
+            .overflow_x_scroll()
             .children(self.tabs.iter().enumerate().map(|(index, tab)| {
                 let id = tab.id;
                 let active = index == self.active;
                 h_flex()
                     .id(("mermaid-tab", id))
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py_1()
-                    .rounded(cx.theme().radius)
-                    .when(active, |this| this.bg(cx.theme().secondary))
-                    .child(div().text_sm().child(t(tab.title.clone(), cx)))
+                    .flex_shrink_0()
+                    .gap_1()
+                    .text_color(if active {
+                        cx.theme().foreground
+                    } else {
+                        dodo_ui::faint(cx)
+                    })
+                    .child(dodo_ui::pane_title(t(tab.title.clone(), cx)))
                     .child(
                         Button::new(("mermaid-tab-close", id))
                             .ghost()
                             .xsmall()
                             .icon(AppIcon::Close)
+                            .text_color(dodo_ui::faint(cx))
                             .tooltip(t(mermaid::Text::CloseTabTooltip, cx))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.close_tab(id, window, cx);
@@ -1027,15 +1040,16 @@ impl MermaidView {
                             cx.notify();
                         }
                     }))
-            }))
-            .child(
-                Button::new("mermaid-new-tab")
-                    .ghost()
-                    .xsmall()
-                    .icon(AppIcon::Plus)
-                    .tooltip(t(mermaid::Text::NewTabTooltip, cx))
-                    .on_click(cx.listener(|this, _, window, cx| this.open_blank_tab(window, cx))),
-            )
+            }));
+        h_flex().min_w_0().gap_1().child(tabs).child(
+            Button::new("mermaid-new-tab")
+                .ghost()
+                .xsmall()
+                .icon(AppIcon::Plus)
+                .text_color(dodo_ui::faint(cx))
+                .tooltip(t(mermaid::Text::NewTabTooltip, cx))
+                .on_click(cx.listener(|this, _, window, cx| this.open_blank_tab(window, cx))),
+        )
     }
 
     /// The editor's floating control cluster: the theme button, then the
@@ -1070,6 +1084,7 @@ impl MermaidView {
                     .ghost()
                     .xsmall()
                     .icon(AppIcon::Palette)
+                    .text_color(cx.theme().muted_foreground)
                     .selected(self.theme_panel_open)
                     .tooltip(t(mermaid::Text::ThemeTooltip, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_theme_panel(cx))),
@@ -1111,6 +1126,7 @@ impl MermaidView {
                     .ghost()
                     .xsmall()
                     .icon(AppIcon::LayoutDashboard)
+                    .text_color(cx.theme().muted_foreground)
                     .tooltip(t(mermaid::Text::TemplatesTooltip, cx)),
             )
             .w(px(140.))
@@ -1431,47 +1447,26 @@ impl MermaidView {
 
     /// The Editor / Split / Preview switch, as one segmented control.
     ///
-    /// `ButtonGroup` rather than `ToggleGroup`: the two look alike from the
-    /// outside and are not. `ToggleGroup` is a set of *independent* toggles —
-    /// its `on_click` hands back one `bool` per item and it is happy for two
-    /// to be on at once, so exclusivity would have to be re-derived here from
-    /// which flag moved. `ButtonGroup` with its default `multiple(false)`
-    /// already **is** single-select: it clears the selection and reports the
-    /// one index that was clicked, which is exactly what a mode is.
-    ///
-    /// Labelled `Code | Split | Preview`, the redesign's segmented switch. It
-    /// was three icons with tooltips; the words cost a little width and the
-    /// toolbar wraps for that at a narrow window rather than hiding them.
+    /// Labelled `Code | Split | Preview`. The words cost a little width over
+    /// icons, and the toolbar wraps for that at a narrow window.
     fn render_mode_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        ButtonGroup::new("mermaid-mode")
-            .outline()
-            .compact()
-            .small()
-            .children(WorkspaceMode::ALL.map(|mode| {
-                let selected = self.mode == mode;
-                let button = Button::new(mode_button_id(mode))
-                    .label(t(mode.label(), cx))
-                    .selected(selected);
-                // The group applies its own variant to every child only when
-                // it has one, so leaving it unset is what lets the chosen
-                // segment carry `primary` while the rest stay default —
-                // outline's own selected tint is a few per cent of opacity
-                // apart from its normal one, which is not a selection anybody
-                // reads at a glance.
-                if selected { button.primary() } else { button }
-            }))
-            .on_click(cx.listener(|this, selected: &Vec<usize>, _, cx| {
-                let Some(index) = selected.first().copied() else {
-                    return;
-                };
-                let Some(mode) = WorkspaceMode::ALL.get(index).copied() else {
-                    return;
-                };
-                this.set_mode(mode, cx);
-            }))
+        let view = cx.entity();
+        let selected = WorkspaceMode::ALL
+            .iter()
+            .position(|mode| *mode == self.mode);
+        dodo_ui::segmented(
+            "mermaid-mode",
+            WorkspaceMode::ALL.map(|mode| (t(mode.label(), cx), None)),
+            selected.unwrap_or_default(),
+            move |index, _, cx| {
+                view.update(cx, |this, cx| this.set_mode(WorkspaceMode::ALL[index], cx));
+            },
+            cx,
+        )
     }
 
-    /// The editor pane, with the template button floating in it.
+    /// The editor pane, with the template button floating in it. Beside a
+    /// preview it carries the hairline between the two.
     ///
     /// `relative()` is what the overlay is positioned against; without it the
     /// button anchors to whichever ancestor happens to be positioned, which is
@@ -1482,15 +1477,10 @@ impl MermaidView {
             .min_h_0()
             .min_w_0()
             .relative()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
-            .child(
-                Editor::new(&tab.editor)
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .text_size(cx.theme().mono_font_size)
-                    .size_full(),
-            )
+            .when(self.mode.shows_preview(), |this| {
+                this.border_r_1().border_color(cx.theme().border)
+            })
+            .child(dodo_ui::code_editor(&tab.editor, cx))
             .child(self.render_editor_controls(cx))
             .children(self.render_theme_panel(tab, cx))
     }
@@ -1517,12 +1507,9 @@ impl MermaidView {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().background)
             .relative()
-            .overflow_hidden();
+            .overflow_hidden()
+            .child(dot_grid(cx));
 
         let Some(tab) = self.tabs.get(self.active) else {
             return frame;
@@ -1630,32 +1617,24 @@ impl MermaidView {
     fn render_zoom_controls(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         overlay_ground(cx)
             .absolute()
-            .bottom_2()
-            .right_2()
+            .bottom(px(14.))
+            .right(px(14.))
             .flex()
             .flex_row()
             .items_center()
-            .gap_1()
-            .p_0p5()
+            .gap_0p5()
+            .px(px(6.))
+            .py(px(3.))
             .child(
-                Button::new("mermaid-zoom-out")
-                    .ghost()
-                    .xsmall()
-                    .label(t(mermaid::Text::ZoomOutLabel, cx))
+                zoom_button("mermaid-zoom-out", mermaid::Text::ZoomOutLabel, cx)
                     .on_click(cx.listener(|this, _, _, cx| this.zoom_out(cx))),
             )
             .child(
-                Button::new("mermaid-zoom-fit")
-                    .ghost()
-                    .xsmall()
-                    .label(t(mermaid::Text::FitLabel, cx))
+                zoom_button("mermaid-zoom-fit", mermaid::Text::FitLabel, cx)
                     .on_click(cx.listener(|this, _, _, cx| this.zoom_reset(cx))),
             )
             .child(
-                Button::new("mermaid-zoom-in")
-                    .ghost()
-                    .xsmall()
-                    .label(t(mermaid::Text::ZoomInLabel, cx))
+                zoom_button("mermaid-zoom-in", mermaid::Text::ZoomInLabel, cx)
                     .on_click(cx.listener(|this, _, _, cx| this.zoom_in(cx))),
             )
     }
@@ -1667,53 +1646,41 @@ impl MermaidView {
     /// selection would claim a state nothing keeps. The menu still carries
     /// the full set.
     fn render_quick_templates(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        ButtonGroup::new("mermaid-quick-templates")
-            .outline()
-            .compact()
-            .small()
-            .children(MermaidTemplate::QUICK.map(|template| {
-                Button::new(("mermaid-quick-template", template as usize))
-                    .label(t(template.label(), cx))
-                    .tooltip(t(mermaid::Text::TemplatesTooltip, cx))
-            }))
-            .on_click(cx.listener(|this, selected: &Vec<usize>, window, cx| {
-                let Some(template) = selected
-                    .first()
-                    .and_then(|index| MermaidTemplate::QUICK.get(*index))
-                    .copied()
-                else {
-                    return;
-                };
-                this.append_template(template, window, cx);
-            }))
+        let view = cx.entity();
+        let tooltip = t(mermaid::Text::TemplatesTooltip, cx);
+        div()
+            .id("mermaid-quick-templates")
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .child(dodo_ui::segmented(
+                "mermaid-quick-template",
+                MermaidTemplate::QUICK.map(|template| (t(template.label(), cx), None)),
+                usize::MAX,
+                move |index, window, cx| {
+                    view.update(cx, |this, cx| {
+                        this.append_template(MermaidTemplate::QUICK[index], window, cx)
+                    });
+                },
+                cx,
+            ))
     }
 
     /// Copy source / copy SVG / save `.mmd` / save SVG — workspace plan
     /// phase 6's "Required" scope, and deliberately nothing past it (no
     /// PNG/PDF, no export dialog beyond the platform's own save prompt).
     ///
-    /// **Four buttons, four glyphs.** These are two verbs over two payloads,
-    /// and the payload is the half a person actually has to read: copying the
-    /// source and copying the render are one keystroke apart and not
-    /// undoable-by-eye. So the payload is carried by a *mark* —
-    /// [`AppIcon::CopyImage`] and [`AppIcon::ImageDown`] both draw a picture,
-    /// [`AppIcon::Copy`] and [`AppIcon::Save`] both draw none — and the verb
-    /// by the motif around it. Giving both copies `Copy` and both saves `Save`
-    /// left the tooltip as the only thing telling them apart, which a toolbar
-    /// used by sight cannot rely on.
-    ///
-    /// The two that act on the *render* also carry their names, Save SVG as
-    /// the primary button: the redesign makes the diagram's export the
-    /// toolbar's one call to action. The source pair stays icon-only.
+    /// The two that act on the *render* carry their names, Save SVG as the
+    /// primary button: the diagram's export is the toolbar's one call to
+    /// action. The source pair beside them stays icon-only, so the payload —
+    /// the half that is not undoable by eye — is told apart by shape.
     fn render_file_actions(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         h_flex()
-            .items_center()
-            .gap_1()
+            .gap_2()
             .child(
                 Button::new("mermaid-copy-source")
                     .ghost()
                     .xsmall()
                     .icon(AppIcon::Copy)
+                    .text_color(cx.theme().muted_foreground)
                     .tooltip(t(mermaid::Text::CopySourceTooltip, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.copy_source(cx))),
             )
@@ -1722,24 +1689,27 @@ impl MermaidView {
                     .ghost()
                     .xsmall()
                     .icon(AppIcon::Save)
+                    .text_color(cx.theme().muted_foreground)
                     .tooltip(t(mermaid::Text::SaveSourceTooltip, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.save_source(cx))),
             )
             .child(
-                Button::new("mermaid-copy-svg")
-                    .ghost()
-                    .small()
-                    .icon(AppIcon::CopyImage)
-                    .label(t(mermaid::Text::CopySvgTooltip, cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.copy_svg(cx))),
+                dodo_ui::ghost(
+                    "mermaid-copy-svg",
+                    t(mermaid::Text::CopySvgTooltip, cx),
+                    false,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.copy_svg(cx))),
             )
             .child(
-                Button::new("mermaid-save-svg")
-                    .primary()
-                    .small()
-                    .icon(AppIcon::ImageDown)
-                    .label(t(mermaid::Text::SaveSvgTooltip, cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.save_svg(cx))),
+                dodo_ui::primary(
+                    "mermaid-save-svg",
+                    t(mermaid::Text::SaveSvgTooltip, cx),
+                    false,
+                )
+                .h(px(28.))
+                .on_click(cx.listener(|this, _, _, cx| this.save_svg(cx))),
             )
     }
 }
@@ -1821,7 +1791,6 @@ impl Render for MermaidView {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .size_full()
-            .gap_2()
             .on_action(cx.listener(Self::on_zoom_in))
             .on_action(cx.listener(Self::on_zoom_out))
             .on_action(cx.listener(Self::on_zoom_reset));
@@ -1844,11 +1813,16 @@ impl Render for MermaidView {
                 .flex_wrap()
                 .items_center()
                 .justify_between()
-                .gap_2()
+                .flex_shrink_0()
+                .px(px(14.))
+                .py(px(10.))
+                .gap(px(10.))
+                .bg(dodo_ui::surface(cx))
+                .border_b_1()
+                .border_color(cx.theme().border)
                 .child(
                     h_flex()
-                        .flex_wrap()
-                        .items_center()
+                        .min_w_0()
                         .gap_3()
                         .child(self.render_tab_bar(cx))
                         .child(self.render_quick_templates(cx)),
@@ -1856,8 +1830,7 @@ impl Render for MermaidView {
                 .child(
                     h_flex()
                         .flex_wrap()
-                        .items_center()
-                        .gap_3()
+                        .gap_2()
                         .child(self.render_mode_toggle(cx))
                         .child(self.render_file_actions(cx)),
                 ),
@@ -1879,7 +1852,6 @@ impl Render for MermaidView {
                 .items_stretch()
                 .flex_1()
                 .min_h_0()
-                .gap_2()
                 // Both panes — and therefore the floating controls inside
                 // each — are gated on `WorkspaceMode`'s own predicates rather
                 // than on a `matches!` written out here, so the three
@@ -1897,15 +1869,38 @@ impl Render for MermaidView {
 
 /// The preset a tab is drawn in, plus the ground under it when the tab follows
 /// dodo's appearance (`None` for a pinned tab, which keeps its preset's own
-/// page — see [`crate::theme`]'s *drawn on dodo's own ground*). The ground is
-/// the preview pane's own background, so the diagram's page and the pane are
-/// one surface.
-type Look = (MermaidThemePreset, Option<Hsla>);
+/// page — see [`crate::theme`]'s *drawn on dodo's own ground*).
+type Look = (MermaidThemePreset, Option<GroundColours>);
+
+type GroundColours = [(ThemeField, Hsla); 8];
+
+/// dodo's own colours for a diagram: the page is the preview pane's
+/// background, so the two are one surface, and shapes are the accent on the
+/// raised surface.
+fn ground(cx: &App) -> GroundColours {
+    let theme = cx.theme();
+    // Flattened, because the renderer reads some of these as opaque hex.
+    let hairline = theme.background.blend(theme.input);
+    [
+        (ThemeField::Background, theme.background),
+        (ThemeField::PrimaryColor, theme.secondary),
+        (ThemeField::PrimaryTextColor, theme.foreground),
+        (ThemeField::PrimaryBorderColor, theme.primary),
+        (ThemeField::LineColor, theme.muted_foreground),
+        (ThemeField::EdgeLabelBackground, theme.background),
+        (ThemeField::ClusterBackground, dodo_ui::surface(cx)),
+        (ThemeField::ClusterBorder, hairline),
+    ]
+}
+
+fn hexes(ground: GroundColours) -> [(ThemeField, String); 8] {
+    ground.map(|(field, colour)| (field, colour.to_hex()))
+}
 
 fn look(theme: &TabTheme, appearance: MermaidThemePreset, cx: &App) -> Look {
     (
         theme.base(appearance),
-        theme.follows_appearance().then_some(cx.theme().background),
+        theme.follows_appearance().then(|| ground(cx)),
     )
 }
 
@@ -1923,14 +1918,6 @@ fn render_key(source: &str, theme: &MermaidTheme) -> u64 {
     hasher.finish()
 }
 
-fn mode_button_id(mode: WorkspaceMode) -> &'static str {
-    match mode {
-        WorkspaceMode::Editor => "mermaid-mode-editor",
-        WorkspaceMode::Split => "mermaid-mode-split",
-        WorkspaceMode::Preview => "mermaid-mode-preview",
-    }
-}
-
 /// The ground a control or a message needs where it floats over a pane's
 /// content.
 ///
@@ -1940,10 +1927,56 @@ fn mode_button_id(mode: WorkspaceMode) -> &'static str {
 /// code is arbitrary text.
 fn overlay_ground(cx: &App) -> Div {
     div()
-        .rounded(cx.theme().radius)
+        .rounded(px(12.))
         .bg(cx.theme().popover)
         .border_1()
-        .border_color(cx.theme().border)
+        .border_color(cx.theme().input)
+        .shadow_lg()
+}
+
+/// One button of the zoom cluster, the size of the Diagram canvas's own.
+fn zoom_button(id: &'static str, label: mermaid::Text, cx: &App) -> Button {
+    let label = t(label, cx);
+    Button::new(id)
+        .ghost()
+        .xsmall()
+        .h(px(24.))
+        .min_w(px(24.))
+        .px(px(6.))
+        .text_color(cx.theme().muted_foreground)
+        .accessibility_label(label.clone())
+        .child(div().text_size(dodo_ui::scaled(11.)).child(label))
+}
+
+/// The preview pane's dot grid, behind the diagram and fixed to the pane: a
+/// texture rather than a scale, so it neither pans nor zooms.
+///
+// ponytail: one quad per dot, about 2,000 in a 1440px window's split pane; a
+// tiled image if a wall-sized window ever makes that show up in a frame.
+fn dot_grid(cx: &App) -> impl IntoElement + use<> {
+    const SPACING: f32 = 18.;
+    let ink = cx.theme().muted_foreground.opacity(0.18);
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let columns = (bounds.size.width.as_f32() / SPACING) as usize;
+            let rows = (bounds.size.height.as_f32() / SPACING) as usize;
+            for row in 0..=rows {
+                for column in 0..=columns {
+                    let at = bounds.origin
+                        + point(
+                            px((column as f32 + 0.5) * SPACING),
+                            px((row as f32 + 0.5) * SPACING),
+                        );
+                    window.paint_quad(
+                        fill(Bounds::new(at, size(px(2.), px(2.))), ink).corner_radii(px(1.)),
+                    );
+                }
+            }
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 /// A one-pixel horizontal rule in the theme panel.
@@ -1985,8 +2018,12 @@ fn paint_preview_image(
         return;
     }
 
-    let fit = (bounds.size.width.as_f32() / natural_width)
-        .min(bounds.size.height.as_f32() / natural_height);
+    // Fit never enlarges: a three-box diagram is drawn at its own size in the
+    // middle of the pane, not blown up to the pane's edges.
+    let room = |side: Pixels| (side.as_f32() - 2. * PREVIEW_PADDING).max(1.);
+    let fit = (room(bounds.size.width) / natural_width)
+        .min(room(bounds.size.height) / natural_height)
+        .min(1. / (PREVIEW_SCALE * SMOOTH_SVG_SCALE_FACTOR));
     let scale = (fit * zoom).max(0.001);
     let width = px(natural_width * scale);
     let height = px(natural_height * scale);
