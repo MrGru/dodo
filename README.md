@@ -12,10 +12,6 @@ No browser tabs. No Electron.
 
 </div>
 
-> [!NOTE]
-> **Dodo is pre-1.0 and under active development.**
-> Features and persisted formats may change before 1.0.
-
 ## Features
 
 ### API Explorer
@@ -26,7 +22,7 @@ Build, send, and inspect HTTP requests with collections, environments, authentic
 
 ### Docker
 
-Manage Docker and Podman containers, images, volumes, and networks, with logs, inspection, filtering, and lifecycle actions.
+Manage Docker, Podman, and Kiri containers, images, volumes, and networks, with logs, inspection, filtering, and lifecycle actions.
 
 ![Docker](docs/screenshots/docker.png)
 
@@ -101,8 +97,6 @@ Download the `-app` archive:
 dodo-v<version>-macos-arm64-app.tar.gz
 ```
 
-For Intel Macs, use the `macos-x64` build.
-
 ```sh
 tar -xzf dodo-v<version>-macos-arm64-app.tar.gz
 xattr -dr com.apple.quarantine dodo.app
@@ -163,13 +157,12 @@ dodo --build-info
 | Platform | Architecture  | Status   |
 | -------- | ------------- | -------- |
 | macOS    | Apple Silicon | Tested   |
-| macOS    | Intel         | CI build |
-| Windows  | x64           | CI build |
+| Windows  | x64           | Tested   |
 | Linux    | x64           | CI build |
 
-macOS arm64 is currently the primary development and real-device testing target.
+macOS arm64 is the primary development target, and Windows x64 is also tested.
 
-Other platforms are built and package-verified by CI but may still have platform-specific rough edges.
+Linux is built and package-verified by CI but may still have platform-specific rough edges.
 
 ## Build from Source
 
@@ -203,8 +196,6 @@ cargo run -p dodo-ime-core --example telex
 See [`docs/contributing.md`](docs/contributing.md) for contributor setup and repository details.
 
 ## Status
-
-Dodo is currently **pre-1.0**.
 
 The main tools are functional, but some areas are still evolving. Known gaps include OAuth 2.0 in API Explorer, additional Docker operations, database autocomplete and sorting, and Linux input-method integration.
 
