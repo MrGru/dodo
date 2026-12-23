@@ -18,11 +18,11 @@ use gpui_kit::component::{Icon, IconNamed};
 /// the equivalent `IconName` (which resolves to the same `icons/<name>.svg`).
 #[derive(Clone, Copy)]
 pub enum AppIcon {
-    /// The bird of the title bar's product mark. A flat silhouette rather than
-    /// an outline on purpose: gpui paints an SVG as an alpha mask tinted with
-    /// the element's text colour, so the mark's second colour — the rounded
-    /// accent square — is the element behind it, and the eye is a hole that
-    /// lets the square show through.
+    /// The product mark, shown in the title bar. A flat silhouette rather than
+    /// a Lucide outline on purpose: gpui paints an SVG as an alpha mask tinted
+    /// with the element's text colour, so a brand mark reads at 15px only as
+    /// solid coverage. Derived from `assets/branding`, which is packaged but
+    /// never embedded — see `src/assets.rs`.
     Dodo,
     Binary,
     /// The Encoder / Decoder tool. Its own glyph: `Binary` is the API

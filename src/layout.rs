@@ -811,15 +811,10 @@ impl Layout {
             .text_size(px(12.))
             .text_color(theme.sidebar_foreground)
             .child(
-                // The bird is an alpha mask, so the mark's two colours are two
-                // elements: see `AppIcon::Dodo`.
-                div()
-                    .flex_shrink_0()
-                    .size(px(15.))
-                    .rounded(px(3.75))
-                    .bg(theme.primary)
-                    .text_color(theme.primary_foreground)
-                    .child(AppIcon::Dodo.view().with_size(px(15.))),
+                AppIcon::Dodo
+                    .view()
+                    .with_size(px(15.))
+                    .text_color(theme.primary),
             )
             .child(
                 div()
