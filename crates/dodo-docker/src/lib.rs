@@ -139,8 +139,9 @@
 //!   predicate seam is [`state::filters`], the persistence seam is the API
 //!   Explorer's `DiskCollectionStore`.
 //!
-//! Log *following*, log filtering and ANSI colour parsing are noted as future
-//! work in [`models::logs`], where the reassembly they would build on lives.
+//! Log *following*, log filtering and ANSI colour rendering (the codes are
+//! stripped today) are noted as future work in [`models::logs`], where the
+//! reassembly they would build on lives.
 
 // The icon set and the string catalogue are kernel crates, aliased here for
 // exactly the reason `main.rs` aliases them: every call site in this crate
