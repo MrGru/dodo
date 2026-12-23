@@ -116,7 +116,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::GroupInfraData => "Hạ tầng & Dữ liệu".into(),
         Text::GroupVisual => "Trực quan".into(),
         Text::GroupUtilities => "Tiện ích".into(),
-        Text::SpotlightPlaceholder => "Chuyển công cụ hoặc dán JSON, JWT, cURL, DB URI…".into(),
+        Text::SpotlightPlaceholder => "Nhập tên công cụ hoặc dán JSON, JWT, cURL, DB URI…".into(),
         Text::ExpandSidebar => "Mở rộng thanh bên".into(),
         Text::CollapseSidebar => "Thu gọn thanh bên".into(),
         Text::SwitchToLightTheme => "Chuyển sang giao diện sáng".into(),

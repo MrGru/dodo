@@ -5,7 +5,7 @@
 //! tool that handles it with the text already loaded. `Esc` inside an input
 //! leaves it, which is how you get back to that mode. `Cmd`/`Ctrl`+`K` opens
 //! the Spotlight instead (`layout::spotlight`), which shows the same answer as
-//! a row before anything moves.
+//! a banner before anything moves.
 //!
 //! The judgement lives in [`models::detect`] and is a pure function; this file
 //! is only the wiring: the global that holds the settings, the two key bindings,

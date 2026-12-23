@@ -25,6 +25,22 @@ samples! {
     term KindJson;
     plain KindBase64;
     plain KindMermaid;
-    with OpenIn { kind: DETAIL.into(), tool: "Toolname".into() } [DETAIL, "Toolname"];
+    plain Recognises;
+    with ClipboardDetected { kind: DETAIL.into() } [DETAIL];
+    with QueryDetected { kind: DETAIL.into() } [DETAIL];
+    with OpenIn { tool: "Toolname".into() } ["Toolname"];
+    plain HintMove;
+    plain HintOpen;
+    plain HintClose;
+    plain AboutApiExplorer;
+    plain AboutDocker;
+    plain AboutDatabase;
+    plain AboutDiagram;
+    plain AboutMermaid;
+    plain AboutCleaner;
+    plain AboutJsonFormatter;
+    plain AboutEncoderDecoder;
+    plain AboutInputMethod;
+    plain AboutSettings;
     plain SpotlightNoMatch;
 }

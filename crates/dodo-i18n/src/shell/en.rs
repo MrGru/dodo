@@ -110,7 +110,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::GroupInfraData => "Infra & Data".into(),
         Text::GroupVisual => "Visual".into(),
         Text::GroupUtilities => "Utilities".into(),
-        Text::SpotlightPlaceholder => "Jump to tool or paste JSON, JWT, cURL, DB URI…".into(),
+        Text::SpotlightPlaceholder => "Type a tool or paste JSON, JWT, cURL, DB URI…".into(),
         Text::ExpandSidebar => "Expand sidebar".into(),
         Text::CollapseSidebar => "Collapse sidebar".into(),
         Text::SwitchToLightTheme => "Switch to the light theme".into(),

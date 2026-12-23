@@ -606,7 +606,7 @@ impl Layout {
             .and_then(|item| item.text())
             .and_then(|text| {
                 QuickNav::detect(&text, &allowed, cx)
-                    .map(|route| spotlight::Detected::new(route, &text, cx))
+                    .map(|route| spotlight::Detected::from_clipboard(route, &text, cx))
             });
         let entries = self
             .visible_tools()
@@ -615,12 +615,14 @@ impl Layout {
                 target: spotlight::Target::Tool(view),
                 icon: view.icon(),
                 title: t(view.title(), cx),
+                about: t(spotlight::about(view), cx),
                 shortcut: section_shortcut(index).map(SharedString::from),
             })
             .chain([spotlight::Entry {
                 target: spotlight::Target::Settings,
                 icon: AppIcon::Settings,
                 title: t(shell::Text::Settings, cx),
+                about: t(crate::i18n::quick_nav::Text::AboutSettings, cx),
                 shortcut: Some(settings_shortcut().into()),
             }])
             .collect();
@@ -1243,9 +1245,9 @@ fn key_chip(text: impl Into<SharedString>, cx: &App) -> Div {
     let theme = cx.theme();
     div()
         .flex_shrink_0()
-        .px_1()
+        .px(px(5.))
         .rounded(px(4.))
-        .bg(theme.muted)
+        .bg(theme.popover)
         .border_1()
         .border_color(theme.border)
         .font_family(theme.mono_font_family.clone())

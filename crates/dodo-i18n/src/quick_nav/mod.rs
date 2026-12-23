@@ -38,11 +38,34 @@ pub enum Text {
     KindJson,
     KindBase64,
     KindMermaid,
+    /// Before the kinds above, listed as what the Spotlight recognises.
+    Recognises,
     /// `kind` and `tool` arrive already translated: one of the `Kind*` strings
-    /// above and the receiving tool's sidebar title.
-    OpenIn {
+    /// above and the receiving tool's sidebar title. The first names what the
+    /// clipboard held, the second what was typed or pasted into the box.
+    ClipboardDetected {
         kind: String,
+    },
+    QueryDetected {
+        kind: String,
+    },
+    OpenIn {
         tool: String,
     },
+    /// What the keys drawn before each of these do.
+    HintMove,
+    HintOpen,
+    HintClose,
+    /// What each tool is for, after its name.
+    AboutApiExplorer,
+    AboutDocker,
+    AboutDatabase,
+    AboutDiagram,
+    AboutMermaid,
+    AboutCleaner,
+    AboutJsonFormatter,
+    AboutEncoderDecoder,
+    AboutInputMethod,
+    AboutSettings,
     SpotlightNoMatch,
 }
