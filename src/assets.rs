@@ -82,6 +82,7 @@ mod tests {
             "icons/check.svg",
             "icons/loader.svg",
             "icons/undo-2.svg",
+            "icons/minus.svg",
             "icons/chevrons-up-down.svg",
             "icons/window-minimize.svg",
             "icons/window-maximize.svg",

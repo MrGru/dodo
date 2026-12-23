@@ -47,7 +47,7 @@ pub use cache::{
     ShapedLineCache, TextKey,
 };
 pub use edges::{EdgePaint, plan_connection_preview, plan_edge};
-pub use grid::{GridLevel, GridLimits, GridSettings, GridStyle};
+pub use grid::{GridInk, GridLevel, GridLimits, GridSettings, GridStyle};
 pub use hatch::hatch;
 pub use lod::{EdgeDetail, HandleDetail, LodPlan, SceneLoad};
 pub use painter::WindowPainter;

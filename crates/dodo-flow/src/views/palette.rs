@@ -30,12 +30,14 @@
 //!   translation.
 //!
 //! It also has a property an icon set does not: **the button cannot drift from
-//! what it makes.** Change how an arrow is drawn and its button changes with
+//! what it makes.** Change how a diamond is drawn and its button changes with
 //! it, because there is one outline builder and both call it.
 //!
 //! The two navigating tools have no element to borrow a shape from, so
-//! [`pointer_glyph`] and [`pan_glyph`] build theirs here — still as an
-//! [`Outline`], so they are ordinary geometry a test can measure.
+//! [`pointer_glyph`] and [`pan_glyph`] build theirs here, and so do the line and
+//! the arrow ([`rising_glyph`]), whose document-sized head is a blot at this
+//! size — still as an [`Outline`], so they are ordinary geometry a test can
+//! measure.
 //!
 //! # The strings arrived four phases early, and the key hints came free
 //!
@@ -125,10 +127,10 @@ pub fn island(cx: &App) -> gpui_kit::Div {
 pub const ISLAND_RADIUS: f32 = 12.0;
 
 /// The inset the glyph keeps inside its button.
-const GLYPH_INSET: f32 = 7.0;
+const GLYPH_INSET: f32 = 8.5;
 
 /// The glyph's stroke width, in screen pixels.
-const GLYPH_STROKE: f32 = 1.5;
+const GLYPH_STROKE: f32 = 1.3;
 
 /// **Everything the palette draws**, as one enum.
 ///
@@ -312,8 +314,8 @@ fn shell(
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let ink = match (selected, enabled) {
         (true, _) => cx.theme().primary,
-        (false, true) => cx.theme().foreground,
-        (false, false) => cx.theme().muted_foreground,
+        (false, true) => cx.theme().muted_foreground,
+        (false, false) => cx.theme().muted_foreground.opacity(0.45),
     };
 
     div()
@@ -425,23 +427,27 @@ fn strokes(glyph: Glyph, box_: Rect, ink: Color) -> Vec<(Outline, PathPaint)> {
     };
 
     match tool {
-        CanvasTool::Select => vec![(pointer_glyph(box_), fill)],
-        CanvasTool::Hand => vec![(pan_glyph(box_), fill)],
-        CanvasTool::Rectangle => body(NodeShape::Rectangle)
-            .map(|outline| vec![(outline, stroke)])
-            .unwrap_or_default(),
+        CanvasTool::Select => vec![(pointer_glyph(box_), stroke)],
+        CanvasTool::Hand => vec![(pan_glyph(box_), stroke)],
+        // A little wider than tall, as a drawn rectangle usually is: a square
+        // beside the ellipse's circle reads as a third kind of thing.
+        CanvasTool::Rectangle => {
+            let squat = Rect::new(
+                box_.origin + Vec2::new(0.0, box_.size.y * 0.08),
+                Vec2::new(box_.size.x, box_.size.y * 0.84),
+            );
+            shapes::outline_for_node(NodeShape::Rectangle, squat, 2.0)
+                .map(|outline| vec![(outline, stroke)])
+                .unwrap_or_default()
+        }
         CanvasTool::Diamond => body(NodeShape::Diamond)
             .map(|outline| vec![(outline, stroke)])
             .unwrap_or_default(),
         CanvasTool::Ellipse => body(NodeShape::Ellipse)
             .map(|outline| vec![(outline, stroke)])
             .unwrap_or_default(),
-        CanvasTool::Arrow => body(NodeShape::Arrow)
-            .map(|outline| vec![(outline, stroke)])
-            .unwrap_or_default(),
-        CanvasTool::Line => body(NodeShape::Line)
-            .map(|outline| vec![(outline, stroke)])
-            .unwrap_or_default(),
+        CanvasTool::Arrow => vec![(rising_glyph(box_, true), stroke)],
+        CanvasTool::Line => vec![(rising_glyph(box_, false), stroke)],
         // A rounded body and the two handle dots it is born with — the one
         // glyph that has to say more than its outline does, because a rounded
         // rectangle alone would read as the rectangle tool.
@@ -566,44 +572,59 @@ pub fn lock_glyph(box_: Rect) -> impl Iterator<Item = Outline> {
     [shackle, body].into_iter()
 }
 
-/// The Text tool's glyph: a serif capital A, stroked.
+/// The Line and Arrow tools' glyph: a stroke rising to the right, and for the
+/// arrow the open corner it ends in.
 ///
-/// An `A` rather than a `T` — both are used by drawing tools, and the `T` is
-/// two strokes that at 14 px read as the cross the Hand tool already owns. The
-/// crossbar is what makes an `A` unmistakable at any size.
+/// Hand-built rather than borrowed from the canvas because a drawn arrow's head
+/// is a solid triangle sized for a document: at 13 px it is a blot.
+pub fn rising_glyph(box_: Rect, head: bool) -> Outline {
+    let (o, s) = (box_.origin, box_.size);
+    let at = |x: f32, y: f32| Vec2::new(o.x + s.x * x, o.y + s.y * y);
+
+    let mut outline = Outline::with_capacity(5);
+    outline.move_to(at(0.06, 0.94)).line_to(at(0.94, 0.06));
+    if head {
+        outline
+            .move_to(at(0.42, 0.06))
+            .line_to(at(0.94, 0.06))
+            .line_to(at(0.94, 0.58));
+    }
+    outline
+}
+
+/// The Text tool's glyph: a capital T with a foot, stroked.
+///
+/// The foot is what keeps it from reading as the Hand tool's cross.
 pub fn text_glyph(box_: Rect) -> Outline {
     let (o, s) = (box_.origin, box_.size);
     let at = |x: f32, y: f32| Vec2::new(o.x + s.x * x, o.y + s.y * y);
 
-    // Two subpaths: the apex-to-feet vee, and the crossbar across it.
     let mut outline = Outline::with_capacity(6);
     outline
-        .move_to(at(0.08, 1.0))
-        .line_to(at(0.5, 0.0))
-        .line_to(at(0.92, 1.0))
-        .move_to(at(0.24, 0.62))
-        .line_to(at(0.76, 0.62));
+        .move_to(at(0.08, 0.08))
+        .line_to(at(0.92, 0.08))
+        .move_to(at(0.5, 0.08))
+        .line_to(at(0.5, 0.94))
+        .move_to(at(0.3, 0.94))
+        .line_to(at(0.7, 0.94));
     outline
 }
 
-/// The Select tool's glyph: the classic pointer arrow, filled.
+/// The Select tool's glyph: a pointer's head, stroked like every glyph beside
+/// it.
 ///
-/// Hand-built because there is no element shaped like a cursor. Proportions are
-/// the ones every pointer icon uses — a 40°-ish head and a tail down the right
-/// side — expressed as fractions of the box so it is crisp at any button size.
+/// Hand-built because there is no element shaped like a cursor, and expressed as
+/// fractions of the box so it is crisp at any button size.
 pub fn pointer_glyph(box_: Rect) -> Outline {
     let (o, s) = (box_.origin, box_.size);
     let at = |x: f32, y: f32| Vec2::new(o.x + s.x * x, o.y + s.y * y);
 
-    let mut outline = Outline::with_capacity(8);
+    let mut outline = Outline::with_capacity(5);
     outline
-        .move_to(at(0.16, 0.0))
-        .line_to(at(0.16, 0.92))
-        .line_to(at(0.40, 0.68))
-        .line_to(at(0.56, 1.0))
-        .line_to(at(0.72, 0.92))
-        .line_to(at(0.56, 0.62))
-        .line_to(at(0.84, 0.60))
+        .move_to(at(0.06, 0.04))
+        .line_to(at(0.94, 0.42))
+        .line_to(at(0.56, 0.56))
+        .line_to(at(0.42, 0.96))
         .close();
     outline
 }
@@ -612,44 +633,29 @@ pub fn pointer_glyph(box_: Rect) -> Outline {
 ///
 /// A move cross rather than a drawn hand. A hand is an outline with eight
 /// curves in it and reads as a smudge at 14 px; the four-way arrow is the other
-/// universal pan cursor, and it is twelve straight lines.
+/// universal pan cursor, and it is ten straight lines.
 pub fn pan_glyph(box_: Rect) -> Outline {
     let (o, s) = (box_.origin, box_.size);
     let at = |x: f32, y: f32| Vec2::new(o.x + s.x * x, o.y + s.y * y);
 
-    // The arm's half-width and the head's half-width, as fractions.
-    let (arm, head) = (0.12, 0.26);
-    let (lo, hi) = (0.5 - arm, 0.5 + arm);
-    let (hlo, hhi) = (0.5 - head, 0.5 + head);
-    let tip = 0.22;
-
-    let mut outline = Outline::with_capacity(17);
+    let mut outline = Outline::with_capacity(16);
     outline
         .move_to(at(0.5, 0.0))
-        .line_to(at(hhi, tip))
-        .line_to(at(hi, tip))
-        .line_to(at(hi, lo))
-        .line_to(at(1.0 - tip, lo))
-        .line_to(at(1.0 - tip, hlo))
-        .line_to(at(1.0, 0.5))
-        .line_to(at(1.0 - tip, hhi))
-        .line_to(at(1.0 - tip, hi))
-        .line_to(at(hi, hi))
-        .line_to(at(hi, 1.0 - tip))
-        .line_to(at(hhi, 1.0 - tip))
         .line_to(at(0.5, 1.0))
-        .line_to(at(hlo, 1.0 - tip))
-        .line_to(at(lo, 1.0 - tip))
-        .line_to(at(lo, hi))
-        .line_to(at(tip, hi))
-        .line_to(at(tip, hhi))
-        .line_to(at(0.0, 0.5))
-        .line_to(at(tip, hlo))
-        .line_to(at(tip, lo))
-        .line_to(at(lo, lo))
-        .line_to(at(lo, tip))
-        .line_to(at(hlo, tip))
-        .close();
+        .move_to(at(0.0, 0.5))
+        .line_to(at(1.0, 0.5));
+    // The head at each end: in along both axes from the tip.
+    for (tip, a, b) in [
+        ((0.5, 0.0), (0.34, 0.16), (0.66, 0.16)),
+        ((0.5, 1.0), (0.34, 0.84), (0.66, 0.84)),
+        ((0.0, 0.5), (0.16, 0.34), (0.16, 0.66)),
+        ((1.0, 0.5), (0.84, 0.34), (0.84, 0.66)),
+    ] {
+        outline
+            .move_to(at(a.0, a.1))
+            .line_to(at(tip.0, tip.1))
+            .line_to(at(b.0, b.1));
+    }
     outline
 }
 
@@ -752,16 +758,13 @@ mod tests {
         }
     }
 
-    /// The two hand-built *filled* glyphs are closed polygons — an unclosed
-    /// fill is a shape lyon completes for you, differently from how it was
-    /// drawn. The stroked ones (trash, lock) are deliberately open.
+    /// The pointer is the one glyph that is a closed shape: left open, its last
+    /// side would be missing.
     #[test]
-    fn the_filled_glyphs_are_closed() {
-        for outline in [pointer_glyph(BOX), pan_glyph(BOX)] {
-            assert!(matches!(
-                outline.commands().last(),
-                Some(shapes::SubpathCommand::Close)
-            ));
-        }
+    fn the_pointer_is_closed() {
+        assert!(matches!(
+            pointer_glyph(BOX).commands().last(),
+            Some(shapes::SubpathCommand::Close)
+        ));
     }
 }

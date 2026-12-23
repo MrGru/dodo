@@ -127,13 +127,12 @@ use gpui_kit::component::{
     input::{Input, InputState, Textarea, TextareaState},
     notification::Notification,
     slider::{SliderEvent, SliderState},
-    tab::{Tab, TabBar},
 };
 use gpui_kit::{
-    App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Focusable, Hitbox, HitboxBehavior,
-    Hsla, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions, PinchEvent, Pixels, Point,
-    Render, ScrollEvent, ScrollHandle, SharedString, Styled, Window, canvas, div,
+    App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Focusable, FontWeight, Hitbox,
+    HitboxBehavior, Hsla, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions, PinchEvent,
+    Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Styled, Window, canvas, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_kit::{AppContext as _, Div};
@@ -154,8 +153,8 @@ use crate::{
     },
     properties::{ArrowKind, Availability, ControlState, SelectionKind},
     render::{
-        GridLevel, GridLimits, GridSettings, PaintPlan, PaintStats, SceneInk, SceneOptions,
-        SceneStats, WindowPainter,
+        GridInk, GridLevel, GridLimits, GridSettings, PaintPlan, PaintStats, SceneInk,
+        SceneOptions, SceneStats, WindowPainter,
         cache::{CacheStats, GeometryCache},
         edges,
         lod::LodPlan,
@@ -1273,7 +1272,21 @@ impl FlowView {
             .map(|&edge| ArrowKind::of(world.edges().routing(edge)))
             .unwrap_or_default();
 
+        // The title names a lone labelled element, else says how many there are.
+        let detail = match (selection.len(), nodes.first(), edges.first()) {
+            (1, Some(&node), _) => world
+                .nodes()
+                .cold(node)
+                .label
+                .as_ref()
+                .map(|it| it.to_string()),
+            (1, None, Some(&edge)) => world.edges().label(edge).map(|it| it.to_string()),
+            (count, ..) => Some(count.to_string()),
+        }
+        .filter(|detail| !detail.trim().is_empty());
+
         Some(properties::PanelState {
+            detail,
             sections,
             controls: ControlState::of(style),
             arrow,
@@ -1451,15 +1464,19 @@ impl FlowView {
     fn board_bar(&self, view: Entity<FlowView>, cx: &App) -> impl IntoElement {
         div()
             .occlude()
-            .h(px(36.0))
+            .h(px(34.0))
             .w_full()
+            .flex_shrink_0()
             .flex()
             .items_center()
-            .gap(px(4.0))
+            .gap(px(2.0))
             .px(px(8.0))
             .border_b_1()
             .border_color(cx.theme().border)
-            .bg(cx.theme().background)
+            .bg(dodo_ui::surface(cx))
+            .text_size(dodo_ui::scaled(12.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(dodo_ui::faint(cx))
             .children(self.workbook.boards.iter().map(|board| {
                 let id = board.id;
                 let active = id == self.workbook.active_board;
@@ -1475,13 +1492,29 @@ impl FlowView {
                 let closable = self.workbook.boards.len() > 1;
                 div()
                     .id(format!("flow-board-{}", id.get()))
-                    .h(px(28.0))
+                    .relative()
+                    .h_full()
                     .flex()
                     .items_center()
                     .gap(px(5.0))
-                    .px(px(8.0))
-                    .rounded(cx.theme().radius)
-                    .when(active, |this| this.bg(cx.theme().secondary))
+                    .px(px(10.0))
+                    .map(|this| {
+                        if active {
+                            this.text_color(cx.theme().foreground).child(
+                                div()
+                                    .absolute()
+                                    .bottom_0()
+                                    .left(px(8.0))
+                                    .right(px(8.0))
+                                    .h(px(2.0))
+                                    .rounded_full()
+                                    .bg(cx.theme().primary),
+                            )
+                        } else {
+                            let hover = cx.theme().foreground;
+                            this.hover(move |this| this.text_color(hover))
+                        }
+                    })
                     .when_some(rename, |this, input| {
                         // **The context that lets a letter be a letter** — see
                         // [`TYPING_CONTEXT`]. Without it the tab's own name field
@@ -1507,8 +1540,7 @@ impl FlowView {
                             div()
                                 .id(format!("close-flow-board-{}", id.get()))
                                 .px(px(4.0))
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground)
+                                .text_color(dodo_ui::faint(cx))
                                 .child(t(flow::Text::BoardClose, cx))
                                 .on_mouse_down(MouseButton::Left, {
                                     let view = view.clone();
@@ -1540,9 +1572,16 @@ impl FlowView {
             .child(
                 div()
                     .id("add-flow-board")
-                    .h(px(28.0))
-                    .px(px(8.0))
+                    .size(px(24.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .rounded(cx.theme().radius)
+                    .text_size(dodo_ui::scaled(14.0))
+                    .hover({
+                        let hover = cx.theme().list_hover;
+                        move |this| this.bg(hover)
+                    })
                     .child(t(flow::Text::BoardAdd, cx))
                     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         view.update(cx, |this, cx| {
@@ -1628,11 +1667,11 @@ impl FlowView {
     /// startup would stay dark on a light theme until the app restarted.
     fn sync_theme(&mut self, cx: &App) -> SceneInk {
         let theme = cx.theme();
-        // The redesign's dot grid: the muted ink, faint, with the every-fifth
-        // major dot only a touch stronger so the field reads as one texture.
-        let dot = from_hsla(theme.muted_foreground);
-        self.grid.minor.color = dot.with_alpha(0.16);
-        self.grid.major.color = dot.with_alpha(0.26);
+        // The redesign's dot grid: the muted ink, faint, and every dot alike so
+        // the field reads as one texture.
+        let dot = GridInk::new(from_hsla(theme.muted_foreground).with_alpha(0.18), 1.25);
+        self.grid.minor = dot;
+        self.grid.major = dot;
 
         SceneInk {
             fill: from_hsla(theme.secondary),
@@ -3580,20 +3619,23 @@ fn style_island(style: RenderStyle, view: Entity<FlowView>, cx: &App) -> impl In
         RenderStyle::Clean => 0,
         RenderStyle::Sketch => 1,
     };
-    palette::island(cx).occlude().p(px(3.0)).child(
-        TabBar::new("flow-render-style")
-            .segmented()
-            .small()
-            .selected_index(selected)
-            .child(Tab::new().label(t(flow::Text::StyleClean, cx)))
-            .child(Tab::new().label(t(flow::Text::StyleSketch, cx)))
-            .on_click(move |index: &usize, _, cx| {
+    // The island is the frame, so the control inside it drops its own.
+    palette::island(cx).occlude().p(px(2.0)).child(
+        dodo_ui::segmented(
+            "flow-render-style",
+            [flow::Text::StyleClean, flow::Text::StyleSketch].map(|it| (t(it, cx), None)),
+            selected,
+            move |index, _, cx| {
                 let style = match index {
                     0 => RenderStyle::Clean,
                     _ => RenderStyle::Sketch,
                 };
                 view.update(cx, |this, cx| this.set_render_style(style, cx));
-            }),
+            },
+            cx,
+        )
+        .border_0()
+        .bg(gpui_kit::transparent_black()),
     )
 }
 
@@ -3607,7 +3649,9 @@ fn zoom_island(percent: u32, view: Entity<FlowView>, cx: &App) -> impl IntoEleme
         Button::new(id)
             .ghost()
             .xsmall()
+            .size(px(24.0))
             .icon(icon)
+            .text_color(theme.muted_foreground)
             .tooltip(t(tip, cx))
             .on_click(move |_, _, cx| {
                 view.update(cx, |this, cx| this.zoom_steps(steps, cx));
@@ -3616,7 +3660,8 @@ fn zoom_island(percent: u32, view: Entity<FlowView>, cx: &App) -> impl IntoEleme
     palette::island(cx)
         .occlude()
         .gap(px(2.0))
-        .p(px(3.0))
+        .px(px(6.0))
+        .py(px(3.0))
         .child(step(
             "flow-zoom-out",
             IconName::Minus,
@@ -3628,7 +3673,7 @@ fn zoom_island(percent: u32, view: Entity<FlowView>, cx: &App) -> impl IntoEleme
                 .min_w(px(44.0))
                 .text_center()
                 .font_family(theme.mono_font_family.clone())
-                .text_size(px(11.0))
+                .text_size(dodo_ui::scaled(11.0))
                 .text_color(theme.muted_foreground)
                 .child(t(flow::Text::ZoomPercent(percent), cx)),
         )
@@ -3637,7 +3682,15 @@ fn zoom_island(percent: u32, view: Entity<FlowView>, cx: &App) -> impl IntoEleme
             Button::new("flow-zoom-fit")
                 .ghost()
                 .xsmall()
-                .label(t(flow::Text::ZoomToFit, cx))
+                .h(px(24.0))
+                .px(px(7.0))
+                .text_color(theme.muted_foreground)
+                .accessibility_label(t(flow::Text::ZoomToFit, cx))
+                .child(
+                    div()
+                        .text_size(dodo_ui::scaled(11.0))
+                        .child(t(flow::Text::ZoomToFit, cx)),
+                )
                 .on_click(move |_, _, cx| {
                     view.update(cx, |this, cx| {
                         this.zoom_to_fit();

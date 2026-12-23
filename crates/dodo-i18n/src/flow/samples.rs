@@ -28,6 +28,8 @@ samples! {
     term ZoomPercent(77);
     with Status { elements: NUMBER, zoom: 77 } [NUMBER_TEXT, "77"];
 
+    plain Selected;
+    with SelectedDetail(DETAIL.into()) [DETAIL];
     plain SectionStroke;
     plain SectionBackground;
     plain SectionFill;

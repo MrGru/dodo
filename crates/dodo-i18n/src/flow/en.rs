@@ -25,6 +25,8 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::ZoomToFit => "Fit".into(),
         Text::ZoomPercent(percent) => format!("{percent}%").into(),
         Text::Status { elements, zoom } => format!("{elements} elements · {zoom}%").into(),
+        Text::Selected => "Selected".into(),
+        Text::SelectedDetail(detail) => format!("Selected · {detail}").into(),
         Text::SectionStroke => "Stroke".into(),
         Text::SectionBackground => "Background".into(),
         Text::SectionFill => "Fill".into(),

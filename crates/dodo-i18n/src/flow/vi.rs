@@ -25,6 +25,8 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::ZoomToFit => "Vừa khung".into(),
         Text::ZoomPercent(percent) => format!("{percent}%").into(),
         Text::Status { elements, zoom } => format!("{elements} phần tử · {zoom}%").into(),
+        Text::Selected => "Đang chọn".into(),
+        Text::SelectedDetail(detail) => format!("Đang chọn · {detail}").into(),
         Text::SectionStroke => "Nét vẽ".into(),
         Text::SectionBackground => "Nền".into(),
         Text::SectionFill => "Kiểu tô".into(),

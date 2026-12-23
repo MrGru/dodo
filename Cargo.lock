@@ -1869,6 +1869,7 @@ version = "0.1.0"
 dependencies = [
  "dodo-i18n",
  "dodo-paths",
+ "dodo-ui",
  "gpui-kit",
  "serde",
  "serde_json",

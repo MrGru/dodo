@@ -23,13 +23,19 @@
 //! # Selected is a light fill, and a selected swatch is a ring
 //!
 //! Two states, and each is chosen rather than inherited. A selected *button*
-//! takes a filled background; a selected *colour swatch* takes a thin outline
-//! offset from it and no fill at all, because a swatch's whole job is to report
+//! takes a filled background; a selected *colour swatch* takes a ring in the
+//! text colour and no fill at all, because a swatch's whole job is to report
 //! a colour and a highlight behind it would change the colour it reports.
 //!
 //! The colours are dodo's: `primary` at low opacity for the fill and `primary`
-//! for the ring and the glyph, so the panel reads as part of whatever theme is
-//! loaded rather than as a picture of another tool.
+//! for the glyph, so the panel reads as part of whatever theme is loaded rather
+//! than as a picture of another tool.
+//!
+//! # One line a row
+//!
+//! A row is its label on the left and its few buttons on the right, so the
+//! whole selection fits a short pane. The colours and the opacity slider are
+//! the exceptions — they need the panel's width — and go under their label.
 //!
 //! It is deliberately *not* the palette strip's solid `primary` fill. A tool
 //! button says "this is what the next press does" and wants to shout; a
@@ -69,9 +75,9 @@ use gpui_kit::component::{
     tooltip::Tooltip,
 };
 use gpui_kit::{
-    App, Bounds, Entity, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, canvas, div,
-    prelude::FluentBuilder, px,
+    App, Bounds, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, canvas,
+    div, prelude::FluentBuilder, px,
 };
 
 use crate::{
@@ -96,17 +102,20 @@ use crate::{
     views::{FlowView, flow::TYPING_CONTEXT, palette},
 };
 
-/// One control button's side, in screen pixels. Wider than the palette's,
-/// because a line sample has to *read* as thin, bold or extra bold and 28 px of
-/// box with 7 px of inset leaves 14 px to say it in.
-const BUTTON_PIXELS: f32 = 32.0;
+/// One control button's side, in screen pixels: small enough that four of them
+/// share a line with their label.
+const BUTTON_PIXELS: f32 = 26.0;
 
-/// The inset a glyph keeps inside its button.
-const GLYPH_INSET: f32 = 8.0;
+/// The inset a glyph keeps inside its button. Tighter than the palette's,
+/// because a line sample has to *read* as thin, bold or extra bold and 16 px is
+/// what it takes to say it in.
+const GLYPH_INSET: f32 = 5.0;
 
-/// A colour swatch's side. Smaller than a control button so a row of five plus
-/// a separator plus the current colour fits the panel's width.
-const SWATCH_PIXELS: f32 = 26.0;
+/// The gap between two buttons of a row.
+const BUTTON_GAP_PIXELS: f32 = 2.0;
+
+/// A colour swatch's side.
+const SWATCH_PIXELS: f32 = 20.0;
 
 /// The panel's width. Fixed rather than content-sized: every row is a fixed
 /// number of fixed-width buttons, so a content-sized card would be as wide as
@@ -151,6 +160,9 @@ const SAMPLE_HAND: SketchStyle = SketchStyle {
 /// swapped with nothing to notice it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PanelState {
+    /// What is selected, for the title: the one element's label or how many
+    /// there are. `None` for a single element without a label.
+    pub detail: Option<String>,
     /// The rows this selection gets, from [`crate::properties::sections_for`].
     /// Empty means no panel at all — the caller draws nothing.
     pub sections: Vec<PanelSection>,
@@ -262,8 +274,9 @@ pub fn panel(
                 .rounded(px(palette::ISLAND_RADIUS))
                 .border_1()
                 .border_color(cx.theme().input)
-                .bg(cx.theme().popover)
+                .bg(dodo_ui::surface(cx))
                 .shadow_lg()
+                .child(title(state.detail.clone(), cx))
                 .child(
                     div()
                         .id("flow-properties-scroll")
@@ -272,11 +285,10 @@ pub fn panel(
                         .overflow_y_scroll()
                         .flex()
                         .flex_col()
-                        .gap(px(12.0))
-                        .p(px(12.0))
-                        // Keep the old 24 px total inset: the gutter replaces
-                        // the right padding without narrowing any row.
-                        .pl(px(8.0))
+                        .gap(px(6.0))
+                        .pb(px(10.0))
+                        .pl(px(12.0))
+                        // The scrollbar's gutter is the right padding.
                         .pr(px(SCROLLBAR_GUTTER_PIXELS))
                         .children(rows),
                 )
@@ -291,6 +303,26 @@ pub fn panel(
                 ),
         )
         .children(prompt.map(|(kind, input)| prompt_row(kind, input, cx)))
+}
+
+/// The panel's caption: what the rows below it are about.
+///
+/// Outside the scrolling column, so it is still there at the last row.
+fn title(detail: Option<String>, cx: &App) -> impl IntoElement {
+    let text = match detail {
+        Some(detail) => flow::Text::SelectedDetail(detail),
+        None => flow::Text::Selected,
+    };
+    div()
+        .flex_shrink_0()
+        .px(px(12.0))
+        .pt(px(10.0))
+        .pb(px(8.0))
+        .truncate()
+        .text_size(dodo_ui::scaled(10.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(dodo_ui::faint(cx))
+        .child(SharedString::from(t(text, cx).to_uppercase()))
 }
 
 /// The single-line editor the colour swatch and the Link action share.
@@ -530,7 +562,7 @@ fn row(
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(BUTTON_GAP_PIXELS))
                 .children(state.actions.iter().map(|action| {
                     let (label, availability) = match action {
                         ElementAction::Duplicate => {
@@ -566,16 +598,27 @@ fn row(
         }
     };
 
+    let label = div()
+        .flex_1()
+        .min_w_0()
+        .text_size(dodo_ui::scaled(11.0))
+        .text_color(cx.theme().muted_foreground)
+        .children(label_for(section).map(|label| t(label, cx)));
+
+    let stacked = matches!(
+        section,
+        PanelSection::Stroke | PanelSection::Background | PanelSection::Opacity
+    );
     div()
         .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .children(label_for(section).map(|label| {
-            div()
-                .text_size(px(11.0))
-                .text_color(cx.theme().muted_foreground)
-                .child(t(label, cx))
-        }))
+        .map(|this| {
+            if stacked {
+                this.flex_col().gap(px(6.0)).pb(px(2.0))
+            } else {
+                this.items_center().gap(px(8.0))
+            }
+        })
+        .child(label)
         .child(body)
         .into_any_element()
 }
@@ -732,7 +775,7 @@ fn choices<T>(
     div()
         .flex()
         .items_center()
-        .gap(px(6.0))
+        .gap(px(BUTTON_GAP_PIXELS))
         .children(values.iter().map(|value| {
             button(
                 glyph(value),
@@ -762,12 +805,12 @@ fn align_row(count: usize, view: Entity<FlowView>, cx: &App) -> gpui_kit::AnyEle
     div()
         .flex()
         .flex_col()
-        .gap(px(6.0))
+        .gap(px(BUTTON_GAP_PIXELS))
         .children(Alignment::for_count(count).chunks(3).map(|row| {
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(BUTTON_GAP_PIXELS))
                 .children(row.iter().map(|alignment| {
                     button(
                         PanelGlyph::Arrange(*alignment),
@@ -793,7 +836,7 @@ fn font_size_row(current: FontSize, view: Entity<FlowView>, cx: &App) -> gpui_ki
     div()
         .flex()
         .items_center()
-        .gap(px(6.0))
+        .gap(px(BUTTON_GAP_PIXELS))
         .children(FontSize::ALL.iter().map(|size| {
             let (selected, ink, fill) = states(*size == current, Availability::Live, cx);
             let change = Change::Size(*size);
@@ -804,7 +847,7 @@ fn font_size_row(current: FontSize, view: Entity<FlowView>, cx: &App) -> gpui_ki
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(cx.theme().radius)
+                .rounded(px(6.0))
                 .bg(fill)
                 .text_color(ink)
                 .text_size(px(match size {
@@ -889,7 +932,7 @@ fn color_row(
     div()
         .flex()
         .items_center()
-        .gap(px(5.0))
+        .gap(px(6.0))
         .children(swatches.iter().map(|color| {
             swatch(
                 *color,
@@ -903,8 +946,7 @@ fn color_row(
         .child(
             div()
                 .w(px(1.0))
-                .h(px(SWATCH_PIXELS - 8.0))
-                .mx(px(3.0))
+                .h(px(SWATCH_PIXELS - 6.0))
                 .bg(cx.theme().border),
         )
         // **The current colour, apart, and it is a control rather than a
@@ -931,10 +973,11 @@ fn prompt_name(prompt: PromptKind) -> &'static str {
 
 /// One colour swatch.
 ///
-/// **Selected is a ring, not a fill**: a thin outline offset from the swatch,
-/// which is the only way to show "this one" on a control whose whole job is to
-/// show a colour. A filled highlight behind it would change the colour the
-/// swatch is reporting.
+/// **Selected is a ring, not a fill**: an outline in the text colour, which is
+/// the only way to show "this one" on a control whose whole job is to show a
+/// colour. A filled highlight behind it would change the colour the swatch is
+/// reporting. Every other swatch keeps a hairline, or the one that matches the
+/// panel's own ground would be a hole in the row.
 ///
 /// **Transparent is a checkerboard**, drawn as four quarters rather than left
 /// empty — an empty square is what a missing swatch looks like.
@@ -955,21 +998,18 @@ fn swatch(
     div()
         .id(id)
         .size(px(SWATCH_PIXELS))
-        .p(px(2.0))
-        .rounded(cx.theme().radius)
-        .border_1()
-        .border_color(if selected {
-            cx.theme().primary
-        } else {
-            gpui_kit::transparent_black()
+        .flex_shrink_0()
+        .rounded(px(6.0))
+        .overflow_hidden()
+        .map(|this| {
+            if selected {
+                this.border_2().border_color(cx.theme().foreground)
+            } else {
+                this.border_1().border_color(cx.theme().input)
+            }
         })
-        .child(
-            div()
-                .size_full()
-                .rounded(px(3.0))
-                .when(color.a > 0.0, |this| this.bg(to_hsla(color)))
-                .when(color.a <= 0.0, |this| this.child(checkerboard(cx))),
-        )
+        .when(color.a > 0.0, |this| this.bg(to_hsla(color)))
+        .when(color.a <= 0.0, |this| this.child(checkerboard(cx)))
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         .when_some(change, |this, change| {
             this.on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -982,7 +1022,7 @@ fn swatch(
 /// The transparent swatch's checkerboard: four quarters, two of them tinted.
 fn checkerboard(cx: &App) -> impl IntoElement {
     let tint = cx.theme().muted_foreground.opacity(0.35);
-    let quarter = |on: bool| div().w(px(9.0)).h(px(9.0)).when(on, |this| this.bg(tint));
+    let quarter = |on: bool| div().w_1_2().h_1_2().when(on, |this| this.bg(tint));
 
     div()
         .size_full()
@@ -1003,12 +1043,12 @@ fn states(selected: bool, availability: Availability, cx: &App) -> (bool, Hsla, 
     let ink = match (selected, live) {
         (_, false) => cx.theme().muted_foreground.opacity(0.5),
         (true, true) => cx.theme().primary,
-        (false, true) => cx.theme().foreground,
+        (false, true) => cx.theme().muted_foreground,
     };
     let fill = if selected && live {
         cx.theme().primary.opacity(0.16)
     } else {
-        cx.theme().secondary.opacity(0.5)
+        gpui_kit::transparent_black()
     };
     (selected, ink, fill)
 }
@@ -1033,8 +1073,12 @@ fn button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(cx.theme().radius)
+        .rounded(px(6.0))
         .bg(fill)
+        .when(live && !selected, |this| {
+            let hover = cx.theme().list_hover;
+            this.hover(move |this| this.bg(hover))
+        })
         .child(paint(glyph, ink))
         .tooltip(move |window, cx| {
             // A disabled control says *why* it is disabled. See

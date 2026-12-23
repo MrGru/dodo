@@ -78,6 +78,11 @@ pub enum Text {
     // because a language that sizes its text differently is exactly the case a
     // catalogue exists for.
 
+    // The panel's title: what the rows below it are about. `SelectedDetail`
+    // carries the element's own label, or how many are selected.
+    Selected,
+    SelectedDetail(String),
+
     // The section labels, in panel order.
     SectionStroke,
     SectionBackground,
