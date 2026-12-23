@@ -11,7 +11,7 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::Format => "Format".into(),
         Text::Running => "Running…".into(),
         Text::NoStatement => "There is nothing to run.".into(),
-        Text::Result => "Result".into(),
+        Text::Result => "Results".into(),
         Text::NoResultYet => "No result yet".into(),
         Text::NoResultYetHint => {
                 "Run a statement to see its rows here.".into()
@@ -29,7 +29,6 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::FooterTruncated(shown) => {
                 format!("showing the first {shown} — the statement returned more").into()
             }
-        Text::StatementLabel => "Statement".into(),
         Text::ColumnNull => "NULL".into(),
         Text::SelectConnection => "Select a connection".into(),
         Text::SelectConnectionHint => {

@@ -101,17 +101,17 @@ use crate::views::{saved_queries, saved_query_form};
 use crate::{DatabaseCopyCell, DatabaseCopyRow, DatabaseExecute, KEY_CONTEXT};
 
 /// The left panel's default width, and the range the divider allows.
-const PANEL_WIDTH: Pixels = px(280.);
+const PANEL_WIDTH: Pixels = px(224.);
 const PANEL_MIN: Pixels = px(200.);
 const PANEL_MAX: Pixels = px(520.);
 
 /// The query editor's default height. The result grid takes the rest, because
 /// the result is what grows.
-pub(super) const EDITOR_HEIGHT: Pixels = px(200.);
+pub(super) const EDITOR_HEIGHT: Pixels = px(175.);
 pub(super) const EDITOR_MIN: Pixels = px(90.);
 
 /// How far each tree level is indented, and the padding of the first.
-pub(super) const TREE_INDENT: Pixels = px(14.);
+pub(super) const TREE_INDENT: Pixels = px(10.);
 pub(super) const TREE_PADDING: Pixels = px(8.);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2157,6 +2157,12 @@ fn notice_label(notice: &Notice, cx: &App) -> SharedString {
 #[derive(Clone)]
 pub(super) enum RowLook {
     Connection(ConnectionLook),
+    /// A row that only holds others — a database, a schema, "Tables" — drawn as
+    /// the caption over them.
+    Group {
+        /// How many it holds, once a "Tables"-like group's have been loaded.
+        count: Option<usize>,
+    },
     Object {
         icon: AppIcon,
         detail: Option<SharedString>,
@@ -2227,6 +2233,21 @@ pub(super) fn row_looks(
     for row in outline {
         let look = match &row.content {
             Content::Connection(id) => RowLook::Connection(connection_look(*id, connections, cx)),
+            Content::Node(node)
+                if matches!(
+                    node.kind,
+                    NodeKind::Database | NodeKind::Schema | NodeKind::Folder
+                ) && node.detail.is_none() =>
+            {
+                let held = row
+                    .children
+                    .iter()
+                    .filter(|child| matches!(child.content, Content::Node(_)))
+                    .count();
+                RowLook::Group {
+                    count: (node.kind == NodeKind::Folder && held > 0).then_some(held),
+                }
+            }
             Content::Node(node) => RowLook::Object {
                 icon: node_icon(node.kind),
                 detail: node.detail.clone().map(SharedString::from),
@@ -2331,7 +2352,7 @@ impl Render for DatabaseView {
         self.sync_editor(window, cx);
 
         let panel = self.render_panel(cx);
-        let right = self.render_workspace(cx);
+        let right = self.render_workspace(window, cx);
 
         div()
             .size_full()
@@ -2340,9 +2361,6 @@ impl Render for DatabaseView {
             .on_action(cx.listener(Self::copy_cell))
             .on_action(cx.listener(Self::copy_row))
             .on_action(cx.listener(Self::execute_action))
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(cx.theme().border)
             .overflow_hidden()
             .bg(cx.theme().background)
             .child(

@@ -27,7 +27,6 @@ pub(crate) fn text(text: Text) -> Cow<'static, str> {
         Text::FooterTruncated(shown) => {
                 format!("chỉ hiện {shown} dòng đầu — câu lệnh trả về nhiều hơn").into()
             }
-        Text::StatementLabel => "Câu lệnh".into(),
         Text::ColumnNull => "NULL".into(),
         Text::SelectConnection => "Chọn một kết nối".into(),
         Text::SelectConnectionHint => {

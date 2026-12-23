@@ -1,6 +1,6 @@
 ---
 name: dodo-database-internals
-description: Deep internals of crates/dodo-database/ that no single file makes obvious - the one-tree-many-roots connection model, why a connection hover card can never carry a password, DataTable's shared row-height knob, the self-contained-module invariant and its grep check, why the Driver capability set only grows with a control that reads it, the object tree as a driver-answered question rather than a hard-coded ladder, the placeholder-child trick for an unopened tree node, PageBuffer's memory bound and why no LIMIT is ever injected, round 5's write-boundary types, PostgreSQL's binary row decoding, the MySQL/MariaDB driver, the Redis non-SQL driver, round 6's query-data persistence and catalog search, the plain-text credential posture, and how a pasted connection URI fills the form. Load before touching anything under crates/dodo-database/.
+description: Deep internals of crates/dodo-database/ that no single file makes obvious - the one-tree-many-roots connection model, why a connection hover card can never carry a password, DataTable's clipped cells and row heights, the self-contained-module invariant and its grep check, why the Driver capability set only grows with a control that reads it, the object tree as a driver-answered question rather than a hard-coded ladder, the placeholder-child trick for an unopened tree node, PageBuffer's memory bound and why no LIMIT is ever injected, round 5's write-boundary types, PostgreSQL's binary row decoding, the MySQL/MariaDB driver, the Redis non-SQL driver, round 6's query-data persistence and catalog search, the plain-text credential posture, and how a pasted connection URI fills the form. Load before touching anything under crates/dodo-database/.
 ---
 
 **`crates/dodo-database/`** is the Database Explorer — create a connection, browse its objects, run a
@@ -19,12 +19,11 @@ Sixteen things worth knowing before touching it:
   cannot produce one, `DetailField` has no `Password` variant, and a test asserts both. Same
   posture as the plain-text store below: say what is stored, never put it where a glance or a
   screenshot reaches.
-- **`DataTable` has one height knob for the header row and the body rows**
-  (`Size::table_row_height`), and each cell is `overflow_hidden` with the size's own vertical
-  padding taken out. That is why round 1's two-line header clipped, why the columns carry their
-  own zero-vertical `paddings`, and why `views/result_grid.rs` expresses the row height and both
-  header lines as multiples of the base text size — so "it fits at 14, 16 and 18px" is arithmetic
-  four unit tests check rather than something eyeballed once.
+- **`DataTable`'s cells are `overflow_hidden` with the size's own vertical padding taken out**, so a
+  height that ignores the font size clips. That is why the columns carry their own zero-vertical
+  `paddings`, and why `views/result_grid.rs` expresses the row height, the header height and every
+  text size as multiples of the base text size — so "it fits at 14, 16 and 18px" is arithmetic a
+  unit test checks rather than something eyeballed once.
 - **It is self-contained, and the invariant is checkable.** No `use crate::` line in the module
   names another tool — only `crate::{database,i18n,app_icon,paths}` — so
   `grep -rn '^use crate::' crates/dodo-database/src/ | grep -vE 'crate::(i18n|app_icon|paths)'`

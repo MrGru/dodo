@@ -5,15 +5,12 @@
 //! capability. Views omit Indexes and Constraints because those objects cannot
 //! have either; unavailable backend answers remain an explicit state.
 
+use dodo_ui::{Tab, faint, ghost_small, pane_header, pane_title, scaled, surface, underline_tabs};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::table::DataTable;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
 use crate::app_icon::AppIcon;
@@ -23,12 +20,15 @@ use crate::i18n::{db_catalog, t};
 use crate::models::catalog::NodeKind;
 use crate::models::detail::{DdlSource, DetailNotice, DetailTab};
 use crate::state::detail::DetailLoad;
-use crate::views::connections_panel::PANE_HEADER_HEIGHT;
 use crate::views::database::DatabaseView;
 use crate::views::result_grid;
 
 impl DatabaseView {
-    pub(super) fn render_object_detail(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_object_detail(
+        &mut self,
+        wide: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(detail) = self.detail.as_ref() else {
             return div().into_any_element();
         };
@@ -39,94 +39,51 @@ impl DatabaseView {
         let ddl_source = detail.ddl_source;
         let tabs: Vec<DetailTab> = detail.visible_tabs().collect();
         let active_index = tabs.iter().position(|tab| *tab == active).unwrap_or(0);
-
         let tab_elements = tabs
             .iter()
-            .map(|tab| Tab::new().label(t(tab.label(), cx)))
+            .map(|tab| Tab::new(t(tab.label(), cx)))
             .collect::<Vec<_>>();
+        let view = cx.entity();
         let body = self.render_detail_body(active, &load, ddl_source, cx);
-        let show_edit_toolbar = active == DetailTab::Data && matches!(load, DetailLoad::Grid(_));
-        let read_only_notice = show_edit_toolbar
-            .then(|| {
-                self.active_grid()
-                    .and_then(|(_, grid)| grid.editability().reason())
-                    .map(|reason| reason.message())
-            })
-            .flatten();
         let edit_notice = self.edit_notice.clone();
 
         v_flex()
             .size_full()
             .min_w_0()
             .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .h(PANE_HEADER_HEIGHT)
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .bg(cx.theme().sidebar)
-                    .border_b_1()
-                    .border_color(cx.theme().border)
+                pane_header(cx)
                     .child(
-                        gpui_kit::component::Icon::new(match kind {
+                        Icon::new(match kind {
                             NodeKind::View => AppIcon::Eye,
                             _ => AppIcon::Table,
                         })
-                        .xsmall(),
+                        .size(px(12.))
+                        .text_color(faint(cx)),
                     )
                     .child(
-                        div()
+                        pane_title(name)
                             .flex_1()
-                            .min_w_0()
-                            .text_sm()
-                            .font_semibold()
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .truncate()
-                            .child(name),
+                            .font_family(cx.theme().mono_font_family.clone()),
                     )
                     .child(
                         Button::new("db-close-detail")
                             .ghost()
                             .xsmall()
                             .icon(AppIcon::Close)
+                            .text_color(faint(cx))
                             .tooltip(t(db_catalog::Text::DetailClose, cx))
                             .on_click(cx.listener(|this, _, _, cx| this.close_detail(cx))),
                     ),
             )
-            .child(
-                TabBar::new("db-detail-tabs")
-                    .underline()
-                    .px_3()
-                    .selected_index(active_index)
-                    .children(tab_elements)
-                    .on_click(
-                        cx.listener(|this, index: &usize, _, cx| {
-                            this.select_detail_tab(*index, cx)
-                        }),
-                    ),
-            )
-            .children(show_edit_toolbar.then(|| {
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_wrap()
-                    .justify_end()
-                    .px_3()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(self.render_edit_toolbar(cx))
-            }))
-            .children(read_only_notice.map(|message| {
-                div()
-                    .w_full()
-                    .px_3()
-                    .py_1p5()
-                    .child(notice(Tone::Info, t(message, cx), cx))
-            }))
+            .child(pane_header(cx).h(px(34.)).pl_1().child(underline_tabs(
+                "db-detail-tabs",
+                tab_elements,
+                active_index,
+                move |index, _, cx| {
+                    view.update(cx, |this, cx| this.select_detail_tab(index, cx));
+                },
+                cx,
+            )))
             .children(edit_notice.map(|(message, success)| {
                 div().w_full().px_3().py_1p5().child(notice(
                     if success {
@@ -138,9 +95,8 @@ impl DatabaseView {
                     cx,
                 ))
             }))
-            // No rule above the body: the underline tab bar draws its own.
             .child(div().flex_1().min_h_0().min_w_0().child(body))
-            .children(self.render_detail_pager(active, &load, cx))
+            .children(self.render_detail_pager(active, &load, wide, cx))
             .into_any_element()
     }
 
@@ -233,12 +189,11 @@ impl DatabaseView {
                     ))
                 }))
                 .child(
-                    div().flex_1().min_h_0().min_w_0().child(
-                        DataTable::new(&self.table)
-                            .stripe(true)
-                            .scrollbar_visible(true, true)
-                            .with_size(result_grid::table_size(cx)),
-                    ),
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .child(result_grid::grid(&self.table, cx)),
                 )
                 .into_any_element(),
             DetailLoad::Ddl(sql) => {
@@ -255,16 +210,15 @@ impl DatabaseView {
                     }))
                     .child(
                         h_flex().w_full().justify_end().px_2().py_1p5().child(
-                            Button::new("db-copy-ddl")
-                                .ghost()
-                                .xsmall()
-                                .icon(AppIcon::Copy)
-                                .label(t(db_catalog::Text::DetailCopyDdl, cx))
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        copied.clone(),
-                                    ));
-                                }),
+                            ghost_small(
+                                "db-copy-ddl",
+                                t(db_catalog::Text::DetailCopyDdl, cx),
+                                false,
+                                cx,
+                            )
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                            }),
                         ),
                     )
                     .child(
@@ -277,7 +231,7 @@ impl DatabaseView {
                             .border_color(cx.theme().border)
                             .p_3()
                             .font_family(cx.theme().mono_font_family.clone())
-                            .text_sm()
+                            .text_size(scaled(12.))
                             .child(SharedString::from(sql.clone())),
                     )
                     .into_any_element()
@@ -289,6 +243,7 @@ impl DatabaseView {
         &self,
         tab: DetailTab,
         load: &DetailLoad,
+        wide: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if tab != DetailTab::Data || matches!(load, DetailLoad::Idle | DetailLoad::Loading) {
@@ -314,45 +269,46 @@ impl DatabaseView {
         Some(
             h_flex()
                 .w_full()
-                .items_center()
+                .min_h(px(34.))
+                .flex_shrink_0()
+                .flex_wrap()
                 .justify_between()
-                .gap_2()
-                .px_2()
-                .py_1p5()
+                .gap_x_3()
+                .gap_y_1()
+                .px_3()
+                .py_1()
+                .bg(surface(cx))
                 .border_t_1()
                 .border_color(cx.theme().border)
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .children(range),
-                )
+                .text_size(scaled(11.))
+                .text_color(faint(cx))
                 .child(
                     h_flex()
-                        .items_center()
-                        .gap_1()
+                        .gap_2()
                         .child(
-                            Button::new("db-detail-previous")
-                                .ghost()
-                                .xsmall()
-                                .disabled(!detail.can_previous() || pending)
-                                .label(t(db_catalog::Text::DetailPrevious, cx))
-                                .on_click(cx.listener(|this, _, _, cx| this.detail_previous(cx))),
+                            ghost_small(
+                                "db-detail-previous",
+                                t(db_catalog::Text::DetailPrevious, cx),
+                                !detail.can_previous() || pending,
+                                cx,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.detail_previous(cx))),
                         )
+                        .child(t(db_catalog::Text::DetailPage(detail.page_number()), cx))
                         .child(
-                            div()
-                                .px_2()
-                                .text_xs()
-                                .child(t(db_catalog::Text::DetailPage(detail.page_number()), cx)),
+                            ghost_small(
+                                "db-detail-next",
+                                t(db_catalog::Text::DetailNext, cx),
+                                !detail.can_next() || pending,
+                                cx,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.detail_next(cx))),
                         )
-                        .child(
-                            Button::new("db-detail-next")
-                                .ghost()
-                                .xsmall()
-                                .disabled(!detail.can_next() || pending)
-                                .label(t(db_catalog::Text::DetailNext, cx))
-                                .on_click(cx.listener(|this, _, _, cx| this.detail_next(cx))),
-                        ),
+                        .children(range),
+                )
+                .children(
+                    matches!(load, DetailLoad::Grid(_))
+                        .then(|| div().min_w_0().child(self.render_edit_toolbar(wide, cx))),
                 )
                 .into_any_element(),
         )

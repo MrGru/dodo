@@ -19,19 +19,19 @@
 //! [`Outcome::footer`](crate::state::query::Outcome::footer), which is
 //! pure and tested, so what the footer claims is checked without a database.
 
+use dodo_ui::{
+    Tab, code_editor, faint, ghost, ghost_small, pane_header, primary, scaled, shortcut_chip,
+    surface, tag, underline_tabs,
+};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Editor;
-use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::resizable::{resizable_panel, v_resizable};
-use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::table::DataTable;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, IntoElement, Keystroke, ParentElement as _, SharedString, Styled as _,
-    black, div, px,
+    AnyElement, App, Context, IntoElement, Keystroke, ParentElement as _, Pixels, SharedString,
+    Styled as _, Window, div, px,
 };
 
 use crate::EXECUTE_SHORTCUT;
@@ -39,16 +39,21 @@ use crate::app_icon::AppIcon;
 use crate::components::notice::{Tone, notice};
 use crate::components::states::{empty_state, error_state};
 use crate::i18n::{Str, db_catalog, db_query, t};
+use crate::models::engine::Address;
 use crate::services::export::ExportFormat;
 use crate::state::query::{QueryState, format_elapsed};
-use crate::views::connections_panel::{DATA_TEXT, PANE_HEADER_HEIGHT};
 use crate::views::database::{DatabaseView, EDITOR_HEIGHT, EDITOR_MIN};
 use crate::views::result_grid;
 
 impl DatabaseView {
-    pub(super) fn render_workspace(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_workspace(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let wide = window.viewport_size().width >= WIDE_VIEWPORT;
         if self.detail.is_some() {
-            return self.render_object_detail(cx);
+            return self.render_object_detail(wide, cx);
         }
 
         // Nothing is selected but connections exist: the editor would have
@@ -64,8 +69,8 @@ impl DatabaseView {
             .into_any_element();
         }
 
-        let editor = self.render_editor(cx);
-        let result = self.render_result(cx);
+        let editor = self.render_editor(wide, cx);
+        let result = self.render_result(wide, cx);
 
         v_flex()
             .size_full()
@@ -91,83 +96,83 @@ impl DatabaseView {
     /// actions at the right end of the same bar — the redesign's one header
     /// row with `Run ⌘↵` as its primary action.
     ///
-    /// The actions are the bar's `suffix`, so the tab strip is what gives way
-    /// on a narrow window: it scrolls, and every action stays reachable.
-    fn render_query_header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let active = self.tabs.active_index();
+    /// The tab strip is what gives way on a narrow window: it scrolls, and every
+    /// action stays reachable. In a wide one the database the statement will run
+    /// in is named after the tabs.
+    fn render_query_header(&self, wide: bool, cx: &mut Context<Self>) -> AnyElement {
         let closable = self.tabs.len() > 1;
-
+        let view = cx.entity();
         let tabs: Vec<Tab> = self
             .tabs
             .tabs()
             .iter()
             .enumerate()
             .map(|(index, tab)| {
-                let running = tab.is_running();
-                Tab::new()
-                    .label(t(db_query::Text::QueryTabTitle(tab.number), cx))
-                    .suffix(
-                        h_flex()
-                            .items_center()
-                            .gap_1()
-                            .when(running, |this| {
-                                // A run in flight in a tab nobody is looking at
-                                // is otherwise invisible.
-                                this.child(div().size(px(6.)).rounded_full().bg(cx.theme().primary))
-                            })
-                            // The only tab has no close button rather than a
-                            // dead one: closing it cannot remove it, and a
-                            // control that does not do what it says is worse
-                            // than an absent one.
-                            .when(closable, |this| {
-                                this.child(
-                                    Button::new(("db-close-tab", index))
-                                        .ghost()
-                                        .xsmall()
-                                        .icon(AppIcon::Close)
-                                        .tooltip(t(db_query::Text::CloseQueryTab, cx))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.close_tab(index, window, cx);
-                                        })),
-                                )
-                            }),
-                    )
+                Tab::new(t(db_query::Text::QueryTabTitle(tab.number), cx))
+                    // A run in flight in a tab nobody is looking at is
+                    // otherwise invisible.
+                    .when(tab.is_running(), |this| {
+                        this.suffix(div().size(px(6.)).rounded_full().bg(cx.theme().primary))
+                    })
+                    // The only tab has no close button rather than a dead one:
+                    // closing it cannot remove it, and a control that does not
+                    // do what it says is worse than an absent one.
+                    .when(closable, |this| {
+                        let view = view.clone();
+                        this.on_close(t(db_query::Text::CloseQueryTab, cx), move |window, cx| {
+                            view.update(cx, |this, cx| this.close_tab(index, window, cx));
+                        })
+                    })
             })
             .collect();
+        let target = self
+            .connections
+            .selected()
+            .filter(|_| wide)
+            .map(|profile| match profile.engine.address() {
+                Address::Network => profile.database.trim(),
+                Address::File => file_name(&profile.file),
+            })
+            .filter(|target| !target.is_empty())
+            .map(|target| tag(target.to_string(), None, cx));
 
-        TabBar::new("db-query-tabs")
-            .underline()
-            .w_full()
-            .h(PANE_HEADER_HEIGHT)
-            .flex_shrink_0()
-            .pl_3()
-            .pr_2()
-            .bg(cx.theme().sidebar)
-            .selected_index(active)
-            .children(tabs)
-            .last_empty_space(
-                div().flex_shrink_0().self_center().child(
-                    Button::new("db-new-tab")
-                        .ghost()
-                        .xsmall()
-                        .icon(AppIcon::Plus)
-                        .tooltip(t(db_query::Text::NewQueryTab, cx))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_tab(window, cx);
-                        })),
-                ),
+        pane_header(cx)
+            .pl_1()
+            .child(
+                h_flex()
+                    .h_full()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(
+                        underline_tabs(
+                            "db-query-tabs",
+                            tabs,
+                            self.tabs.active_index(),
+                            move |index, _, cx| {
+                                view.update(cx, |this, cx| this.select_tab(index, cx));
+                            },
+                            cx,
+                        )
+                        .flex_initial(),
+                    )
+                    .child(
+                        quiet_icon("db-new-tab", AppIcon::Plus, cx)
+                            .tooltip(t(db_query::Text::NewQueryTab, cx))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_tab(window, cx);
+                            })),
+                    )
+                    .children(target),
             )
-            .suffix(self.render_actions(cx))
-            .on_click(cx.listener(|this, index: &usize, _, cx| {
-                this.select_tab(*index, cx);
-            }))
+            .child(self.render_actions(wide, cx))
             .into_any_element()
     }
 
-    /// The editor's actions. Saved queries, Save and History are icons with
-    /// their names as tooltips, so the run actions keep their words at any
-    /// width; Execute carries its chord on the button itself.
-    fn render_actions(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The editor's actions. Saved queries and Save are icons with their names
+    /// as tooltips, so the run actions keep their words at any width; Execute
+    /// carries its chord on the button itself where there is room for it.
+    fn render_actions(&self, wide: bool, cx: &mut Context<Self>) -> AnyElement {
         let connected = self.active_driver().is_some();
         let running = self.tabs.active().is_some_and(|tab| tab.is_running());
         let can_explain = self
@@ -190,17 +195,15 @@ impl DatabaseView {
                 .tabs
                 .active()
                 .is_some_and(|tab| !tab.editor.read(cx).value().trim().is_empty());
-        let shortcut = Keystroke::parse(EXECUTE_SHORTCUT).ok();
+        let shortcut = Keystroke::parse(EXECUTE_SHORTCUT)
+            .ok()
+            .filter(|_| wide && !running);
 
         h_flex()
             .flex_shrink_0()
-            .gap_1()
-            .pl_2()
+            .gap_1p5()
             .child(
-                Button::new("db-saved-queries")
-                    .xsmall()
-                    .ghost()
-                    .icon(AppIcon::SquareCode)
+                quiet_icon("db-saved-queries", AppIcon::SquareCode, cx)
                     .tooltip(t(db_query::Text::SavedQueries, cx))
                     .disabled(!query_store_writable)
                     .on_click(
@@ -208,30 +211,16 @@ impl DatabaseView {
                     ),
             )
             .child(
-                Button::new("db-save-query")
-                    .xsmall()
-                    .ghost()
-                    .icon(AppIcon::Save)
+                quiet_icon("db-save-query", AppIcon::Save, cx)
                     .tooltip(t(db_query::Text::SaveQuery, cx))
                     .disabled(!can_save_query)
                     .on_click(
                         cx.listener(|this, _, window, cx| this.pin_current_query(window, cx)),
                     ),
             )
-            .child(
-                Button::new("db-history")
-                    .xsmall()
-                    .ghost()
-                    .icon(AppIcon::Clock)
-                    .tooltip(t(db_query::Text::History, cx))
-                    .on_click(cx.listener(|this, _, window, cx| this.open_history(window, cx))),
-            )
             .when(can_format, |this| {
                 this.child(
-                    Button::new("db-format")
-                        .xsmall()
-                        .ghost()
-                        .label(t(db_query::Text::Format, cx))
+                    ghost("db-format", t(db_query::Text::Format, cx), false, cx)
                         .on_click(cx.listener(|this, _, window, cx| this.format(window, cx))),
                 )
             })
@@ -240,11 +229,8 @@ impl DatabaseView {
             // server working would be a lie the user cannot see through.
             .when(can_cancel, |this| {
                 this.child(
-                    Button::new("db-cancel")
-                        .xsmall()
-                        .danger()
-                        .icon(AppIcon::Stop)
-                        .label(t(db_query::Text::CancelQuery, cx))
+                    ghost("db-cancel", t(db_query::Text::CancelQuery, cx), false, cx)
+                        .text_color(cx.theme().danger)
                         .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                 )
             })
@@ -253,53 +239,37 @@ impl DatabaseView {
             // promised result.
             .when(can_explain, |this| {
                 this.child(
-                    Button::new("db-explain")
-                        .xsmall()
-                        .ghost()
-                        .label(t(db_query::Text::Explain, cx))
+                    ghost("db-explain", t(db_query::Text::Explain, cx), false, cx)
                         .on_click(cx.listener(|this, _, _, cx| this.explain(cx))),
                 )
             })
             .child(
-                Button::new("db-execute")
-                    .small()
-                    .primary()
-                    .icon(AppIcon::Play)
-                    // Disabled with no connection: there is nowhere to send a
-                    // statement, and a button that fails silently teaches
-                    // nothing.
-                    .disabled(!connected || running)
-                    .label(if running {
+                primary(
+                    "db-execute",
+                    if running {
                         t(db_query::Text::Running, cx)
                     } else {
                         t(db_query::Text::Execute, cx)
-                    })
-                    // The chord rides on the button, the way the redesign
-                    // shows it: bare `Kbd` text, so it takes the button's own
-                    // foreground, on a translucent chip that reads on any
-                    // accent.
-                    .when_some(shortcut.filter(|_| !running), |this, stroke| {
-                        this.child(
-                            div()
-                                .px_1()
-                                .rounded(px(4.))
-                                .bg(black().opacity(0.18))
-                                .text_xs()
-                                .child(Kbd::new(stroke).appearance(false)),
-                        )
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.execute(cx))),
+                    },
+                    // Disabled with no connection: there is nowhere to send a
+                    // statement, and a button that fails silently teaches
+                    // nothing.
+                    !connected || running,
+                )
+                .h(px(28.))
+                .when_some(shortcut, |this, stroke| this.child(shortcut_chip(stroke)))
+                .on_click(cx.listener(|this, _, _, cx| this.execute(cx))),
             )
             .into_any_element()
     }
 
-    fn render_editor(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_editor(&mut self, wide: bool, cx: &mut Context<Self>) -> AnyElement {
         let tab_notice = self
             .tabs
             .active()
             .and_then(|tab| tab.notice.clone().map(|text| (text, tab.notice_success)));
         let editor = self.tabs.active().map(|tab| tab.editor.clone());
-        let header = self.render_query_header(cx);
+        let header = self.render_query_header(wide, cx);
 
         v_flex()
             .size_full()
@@ -319,17 +289,16 @@ impl DatabaseView {
                 ))
             }))
             .children(editor.map(|editor| {
-                div().flex_1().min_h_0().min_w_0().px_1().pt_1().child(
-                    Editor::new(&editor)
-                        .font_family(cx.theme().mono_font_family.clone())
-                        .text_size(cx.theme().mono_font_size)
-                        .size_full(),
-                )
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(code_editor(&editor, cx).text_size(scaled(12.5)))
             }))
             .into_any_element()
     }
 
-    fn render_result(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_result(&mut self, wide: bool, cx: &mut Context<Self>) -> AnyElement {
         let idle = QueryState::Idle;
         let query = self.tabs.active().map_or(&idle, |tab| &tab.query);
         let body = match query {
@@ -389,58 +358,19 @@ impl DatabaseView {
                     .into_any_element()
             }
 
-            // `with_size` is what stops the header clipping its two lines, and
-            // `scrollbar_visible(_, true)` is what keeps a wide value inside
-            // the grid instead of pushing the columns beside it off the window.
-            // `result_grid`'s module doc has the arithmetic behind both.
             QueryState::Done(_) => div()
                 .size_full()
                 .min_w_0()
-                .child(
-                    DataTable::new(&self.table)
-                        .stripe(true)
-                        .scrollbar_visible(true, true)
-                        .with_size(result_grid::table_size(cx)),
-                )
+                .child(result_grid::grid(&self.table, cx))
                 .into_any_element(),
         };
 
-        let show_edit_toolbar = matches!(query, QueryState::Done(outcome) if outcome.has_grid());
-        let read_only_notice = show_edit_toolbar
-            .then(|| {
-                self.active_grid()
-                    .and_then(|(_, grid)| grid.editability().reason())
-                    .map(|reason| reason.message())
-            })
-            .flatten();
         let edit_notice = self.edit_notice.clone();
-        let header = self.render_result_header(cx);
+        let header = self.render_result_header(wide, cx);
         v_flex()
             .size_full()
             .min_w_0()
             .child(header)
-            // The editing actions get a row of their own under the result's
-            // header rather than sharing it: six buttons beside the count, the
-            // time and the exports would push the exports off a narrow pane.
-            .children(show_edit_toolbar.then(|| {
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_wrap()
-                    .justify_end()
-                    .px_3()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(self.render_edit_toolbar(cx))
-            }))
-            .children(read_only_notice.map(|message| {
-                div()
-                    .w_full()
-                    .px_3()
-                    .py_1p5()
-                    .child(notice(Tone::Info, t(message, cx), cx))
-            }))
             .children(edit_notice.map(|(message, success)| {
                 div().w_full().px_3().py_1p5().child(notice(
                     if success {
@@ -453,20 +383,21 @@ impl DatabaseView {
                 ))
             }))
             .child(div().flex_1().min_h_0().min_w_0().child(body))
-            .children(self.render_footer(cx))
+            .children(self.render_footer(wide, cx))
             .into_any_element()
     }
 
     /// The result's header bar: `Result` set as the active underline tab with
-    /// the row count on a chip beside it, then — once there is a result — the
-    /// run time and the exports at the right.
+    /// the row count on a chip beside it, the way to the query history, then —
+    /// once there is a result — the run time and the exports at the right.
     ///
-    /// `Result` is a heading drawn *like* a tab, not a one-tab `TabBar`: there
-    /// is nothing to switch to, and a tab that does nothing when clicked is a
-    /// control that lies. The count and the time are
+    /// `Result` is a heading drawn *like* a tab, not a one-tab strip: there is
+    /// nothing to switch to, and a tab that does nothing when clicked is a
+    /// control that lies. History beside it is a button, because it opens its
+    /// own dialog. The count and the time are
     /// [`Outcome::footer`](crate::state::query::Outcome::footer)'s first and
     /// last pieces; the footer keeps the rest.
-    fn render_result_header(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_result_header(&self, wide: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let mono = theme.mono_font_family.clone();
         let outcome = match self.tabs.active().map(|tab| &tab.query) {
@@ -476,50 +407,70 @@ impl DatabaseView {
         let count = outcome
             .and_then(|outcome| outcome.footer().first().cloned())
             .map(|count| t(count, cx));
-        let elapsed = outcome.map(|outcome| format!("✓ {}", format_elapsed(outcome.elapsed)));
+        let elapsed = outcome
+            .filter(|_| wide)
+            .map(|outcome| format!("✓ {}", format_elapsed(outcome.elapsed)));
         let exports = outcome.is_some_and(|outcome| outcome.has_grid());
         let can_export = self.can_export();
 
-        h_flex()
-            .w_full()
-            .min_w_0()
-            .h(PANE_HEADER_HEIGHT)
-            .flex_shrink_0()
-            .px_3()
-            .gap_2()
-            .items_center()
-            .justify_between()
-            .bg(theme.sidebar)
-            .border_b_1()
-            .border_color(theme.border)
+        pane_header(cx)
+            .h(px(34.))
             .child(
                 h_flex()
                     .h_full()
                     .min_w_0()
-                    .gap_1p5()
-                    .border_b_2()
-                    .border_color(theme.primary)
+                    .gap_2()
                     .child(
-                        div()
+                        h_flex()
+                            .h_full()
                             .flex_shrink_0()
-                            .text_sm()
-                            .font_medium()
-                            .child(t(db_query::Text::Result, cx)),
+                            .px_0p5()
+                            .gap(px(5.))
+                            // The rule's own 2px, so the words stay centred.
+                            .pt(px(2.))
+                            .border_b_2()
+                            .border_color(theme.primary)
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(scaled(12.))
+                                    .font_medium()
+                                    .child(t(db_query::Text::Result, cx)),
+                            )
+                            .when_some(count, |this, count| {
+                                this.child(
+                                    div()
+                                        .whitespace_nowrap()
+                                        .px(px(5.))
+                                        .rounded_full()
+                                        .bg(theme.secondary)
+                                        .font_family(mono.clone())
+                                        .text_size(scaled(10.))
+                                        .text_color(faint(cx))
+                                        .child(count),
+                                )
+                            }),
                     )
-                    .when_some(count, |this, count| {
-                        this.child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .px_1p5()
-                                .rounded_full()
-                                .bg(theme.secondary)
-                                .font_family(mono.clone())
-                                .text_size(DATA_TEXT)
-                                .text_color(theme.muted_foreground)
-                                .child(count),
-                        )
-                    }),
+                    .child(
+                        if wide {
+                            Button::new("db-history")
+                                .ghost()
+                                .small()
+                                .px_2()
+                                .text_color(faint(cx))
+                                .accessibility_label(t(db_query::Text::History, cx))
+                                .child(
+                                    div()
+                                        .text_size(scaled(12.))
+                                        .font_medium()
+                                        .child(t(db_query::Text::History, cx)),
+                                )
+                        } else {
+                            quiet_icon("db-history", AppIcon::Clock, cx)
+                                .tooltip(t(db_query::Text::History, cx))
+                        }
+                        .on_click(cx.listener(|this, _, window, cx| this.open_history(window, cx))),
+                    ),
             )
             .child(
                 h_flex()
@@ -529,42 +480,43 @@ impl DatabaseView {
                         this.child(
                             div()
                                 .font_family(mono)
-                                .text_size(px(11.))
+                                .text_size(scaled(11.))
                                 .text_color(theme.success)
                                 .child(elapsed),
                         )
                     })
                     .when(exports, |this| {
                         this.child(
-                            Button::new("db-export-csv")
-                                .xsmall()
-                                .ghost()
-                                .icon(AppIcon::Download)
-                                .disabled(!can_export)
-                                .label(t(db_query::Text::ExportCsv, cx))
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.export(ExportFormat::Csv, cx)
-                                    }),
-                                ),
+                            ghost_small(
+                                "db-export-csv",
+                                t(db_query::Text::ExportCsv, cx),
+                                !can_export,
+                                cx,
+                            )
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.export(ExportFormat::Csv, cx)),
+                            ),
                         )
                         .child(
-                            Button::new("db-export-json")
-                                .xsmall()
-                                .ghost()
-                                .icon(AppIcon::Download)
-                                .disabled(!can_export)
-                                .label(t(db_query::Text::ExportJson, cx))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.export(ExportFormat::Json, cx)
-                                })),
+                            ghost_small(
+                                "db-export-json",
+                                t(db_query::Text::ExportJson, cx),
+                                !can_export,
+                                cx,
+                            )
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.export(ExportFormat::Json, cx)),
+                            ),
                         )
                     }),
             )
             .into_any_element()
     }
 
-    pub(super) fn render_edit_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The editing actions, in the footer of whatever grid they act on — or,
+    /// where nothing can be edited, the reason why, once, in place of six dead
+    /// buttons.
+    pub(super) fn render_edit_toolbar(&self, wide: bool, cx: &mut Context<Self>) -> AnyElement {
         let selected_cell = self.selected_cell(cx);
         let selected_row = self.selected_row(cx);
         let committing = self.is_committing();
@@ -586,111 +538,125 @@ impl DatabaseView {
                 None,
                 0,
             ));
-        let read_only = read_only.map(|reason| reason.message());
+        if let Some(reason) = read_only {
+            return h_flex()
+                .min_w_0()
+                .gap_1p5()
+                .text_color(faint(cx))
+                .child(Icon::new(AppIcon::Info).size(px(12.)).flex_shrink_0())
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_size(scaled(11.))
+                        .child(t(reason.message(), cx)),
+                )
+                .into_any_element();
+        }
         let busy = committing.then_some(Str::from(db_query::Text::CommitRunning));
-        let cell_reason = busy.clone().or_else(|| read_only.clone()).or_else(|| {
+        let row_missing = || {
+            selected_row
+                .is_none()
+                .then_some(Str::from(db_query::Text::EditSelectRow))
+        };
+        let cell_reason = busy.clone().or_else(|| {
             selected_cell
                 .is_none()
                 .then_some(Str::from(db_query::Text::EditSelectRow))
                 .or_else(|| cell_error.map(Self::edit_error_text))
         });
-        let row_reason = busy.clone().or_else(|| read_only.clone()).or_else(|| {
-            selected_row
-                .is_none()
-                .then_some(Str::from(db_query::Text::EditSelectRow))
-                .or_else(|| row_error.map(Self::edit_error_text))
-        });
-        let duplicate_reason = busy.clone().or_else(|| read_only.clone()).or_else(|| {
-            selected_row
-                .is_none()
-                .then_some(Str::from(db_query::Text::EditSelectRow))
-                .or_else(|| duplicate_error.map(Self::edit_error_text))
-        });
-        let add_reason = busy.clone().or_else(|| read_only.clone());
-        let pending_reason = busy
-            .or(read_only)
-            .or_else(|| (pending == 0).then_some(Str::from(db_query::Text::EditNoPending)));
+        let row_reason = busy
+            .clone()
+            .or_else(row_missing)
+            .or_else(|| row_error.map(Self::edit_error_text));
+        let duplicate_reason = busy
+            .clone()
+            .or_else(row_missing)
+            .or_else(|| duplicate_error.map(Self::edit_error_text));
+        let add_reason = busy.clone();
+        let pending_reason =
+            busy.or_else(|| (pending == 0).then_some(Str::from(db_query::Text::EditNoPending)));
+
+        // An action that cannot run now is disabled and says why on hover, and
+        // in a narrow window gives its place to the rows.
+        let action = |id: &'static str, label: db_query::Text, reason: Option<Str>| {
+            (wide || reason.is_none()).then(|| {
+                ghost_small(id, t(label, cx), reason.is_some(), cx)
+                    .when_some(reason, |button, reason| button.tooltip(t(reason, cx)))
+            })
+        };
 
         h_flex()
             .min_w_0()
+            .flex_wrap()
             .items_center()
             .gap_1()
             .children((pending > 0).then(|| {
                 div()
                     .mr_1()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_size(scaled(11.))
+                    .text_color(cx.theme().warning)
                     .child(t(db_query::Text::PendingChanges(pending), cx))
             }))
-            .child(
-                Button::new("db-edit-cell")
-                    .ghost()
-                    .xsmall()
-                    .disabled(cell_reason.is_some())
-                    .label(t(db_query::Text::EditCell, cx))
-                    .when_some(cell_reason, |button, reason| button.tooltip(t(reason, cx)))
-                    .on_click(cx.listener(|this, _, window, cx| {
+            .children(
+                action("db-edit-cell", db_query::Text::EditCell, cell_reason).map(|button| {
+                    button.on_click(cx.listener(|this, _, window, cx| {
                         if let Some((row, column)) = this.selected_cell(cx) {
                             this.open_cell_editor(row, column, window, cx);
                         }
-                    })),
+                    }))
+                }),
             )
-            .child(
-                Button::new("db-add-row")
-                    .ghost()
-                    .xsmall()
-                    .icon(AppIcon::Plus)
-                    .disabled(add_reason.is_some())
-                    .label(t(db_query::Text::AddRow, cx))
-                    .when_some(add_reason, |button, reason| button.tooltip(t(reason, cx)))
-                    .on_click(cx.listener(|this, _, window, cx| this.open_add_row(window, cx))),
+            .children(
+                action("db-add-row", db_query::Text::AddRow, add_reason).map(|button| {
+                    button
+                        .on_click(cx.listener(|this, _, window, cx| this.open_add_row(window, cx)))
+                }),
             )
-            .child(
-                Button::new("db-duplicate-row")
-                    .ghost()
-                    .xsmall()
-                    .disabled(duplicate_reason.is_some())
-                    .label(t(db_query::Text::DuplicateRow, cx))
-                    .when_some(duplicate_reason, |button, reason| {
-                        button.tooltip(t(reason, cx))
-                    })
-                    .on_click(
+            .children(
+                action(
+                    "db-duplicate-row",
+                    db_query::Text::DuplicateRow,
+                    duplicate_reason,
+                )
+                .map(|button| {
+                    button.on_click(
                         cx.listener(|this, _, window, cx| this.open_duplicate_row(window, cx)),
-                    ),
+                    )
+                }),
             )
-            .child(
-                Button::new("db-delete-row")
-                    .ghost()
-                    .danger()
-                    .xsmall()
-                    .icon(AppIcon::Trash)
-                    .disabled(row_reason.is_some())
-                    .label(t(db_query::Text::DeleteRow, cx))
-                    .when_some(row_reason, |button, reason| button.tooltip(t(reason, cx)))
-                    .on_click(cx.listener(|this, _, _, cx| this.delete_selected_row(cx))),
+            .children({
+                let enabled = row_reason.is_none();
+                action("db-delete-row", db_query::Text::DeleteRow, row_reason).map(|button| {
+                    button
+                        .when(enabled, |this| this.text_color(cx.theme().danger))
+                        .on_click(cx.listener(|this, _, _, cx| this.delete_selected_row(cx)))
+                })
+            })
+            .children(
+                action(
+                    "db-rollback",
+                    db_query::Text::Rollback,
+                    pending_reason.clone(),
+                )
+                .map(|button| {
+                    button.on_click(cx.listener(|this, _, _, cx| this.rollback_edits(cx)))
+                }),
             )
-            .child(
-                Button::new("db-rollback")
-                    .ghost()
-                    .xsmall()
-                    .disabled(pending_reason.is_some())
-                    .label(t(db_query::Text::Rollback, cx))
-                    .when_some(pending_reason.clone(), |button, reason| {
-                        button.tooltip(t(reason, cx))
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.rollback_edits(cx))),
-            )
-            .child(
-                Button::new("db-commit")
-                    .primary()
-                    .xsmall()
-                    .disabled(pending_reason.is_some())
-                    .label(t(db_query::Text::Commit, cx))
+            .when(wide || pending_reason.is_none(), |this| {
+                this.child(
+                    primary(
+                        "db-commit",
+                        t(db_query::Text::Commit, cx),
+                        pending_reason.is_some(),
+                    )
+                    .h(px(24.))
+                    .px(px(9.))
                     .when_some(pending_reason, |button, reason| {
                         button.tooltip(t(reason, cx))
                     })
                     .on_click(cx.listener(|this, _, window, cx| this.open_commit(window, cx))),
-            )
+                )
+            })
             .into_any_element()
     }
 
@@ -698,7 +664,7 @@ impl DatabaseView {
     /// statement the rows came from, and — when the budget stopped the read or
     /// shortened a cell — that, in as many words. The row count and the time
     /// moved up into the header.
-    fn render_footer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_footer(&self, wide: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let QueryState::Done(outcome) = &self.tabs.active()?.query else {
             return None;
         };
@@ -721,21 +687,21 @@ impl DatabaseView {
             v_flex()
                 .w_full()
                 .flex_shrink_0()
-                .gap_1()
-                .px_3()
-                .py_1p5()
+                .bg(surface(cx))
                 .border_t_1()
                 .border_color(cx.theme().border)
+                .text_size(scaled(11.))
                 .when_some(notes, |this, notes| {
                     this.child(
                         h_flex()
                             .w_full()
                             .gap_2()
                             .items_center()
+                            .px_3()
+                            .pt_1p5()
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .child(notes),
                             )
@@ -756,30 +722,59 @@ impl DatabaseView {
                     )
                 })
                 // The statement the result came from, so a buffer of several
-                // says which one produced these rows.
+                // says which one produced these rows, and what can be done to
+                // them. The actions wrap under it in a narrow pane.
                 .child(
                     h_flex()
                         .w_full()
-                        .gap_2()
-                        .items_baseline()
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(t(db_query::Text::StatementLabel, cx)),
-                        )
+                        .min_h(px(34.))
+                        .flex_wrap()
+                        .justify_between()
+                        .gap_x_3()
+                        .gap_y_1()
+                        .px_3()
+                        .py_1()
                         .child(
                             div()
                                 .flex_1()
-                                .min_w_0()
-                                .text_xs()
+                                .min_w(px(140.))
                                 .truncate()
                                 .font_family(cx.theme().mono_font_family.clone())
-                                .child(SharedString::from(outcome.statement.clone())),
+                                .text_color(faint(cx))
+                                .child(SharedString::from(
+                                    outcome
+                                        .statement
+                                        .split_whitespace()
+                                        .collect::<Vec<_>>()
+                                        .join(" "),
+                                )),
+                        )
+                        .children(
+                            outcome
+                                .has_grid()
+                                .then(|| div().min_w_0().child(self.render_edit_toolbar(wide, cx))),
                         ),
                 )
                 .into_any_element(),
         )
     }
+}
+
+/// The narrowest window with room beside the connections panel for what can also
+/// be read elsewhere: the database's name, the Execute button's shortcut, the
+/// run time, and the editing actions that cannot run right now.
+const WIDE_VIEWPORT: Pixels = px(900.);
+
+/// An icon-only action in a pane header, quiet until hovered.
+fn quiet_icon(id: &'static str, icon: AppIcon, cx: &App) -> Button {
+    Button::new(id)
+        .ghost()
+        .xsmall()
+        .icon(icon)
+        .text_color(faint(cx))
+}
+
+/// A database file's own name, which is what a person calls it.
+fn file_name(path: &str) -> &str {
+    path.trim().rsplit(['/', '\\']).next().unwrap_or_default()
 }

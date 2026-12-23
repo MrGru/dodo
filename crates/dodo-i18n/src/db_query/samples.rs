@@ -21,7 +21,6 @@ samples! {
     with FooterRowsAffected(NUMBER as u64) [NUMBER_TEXT];
     with FooterElapsed(DETAIL.into()) [DETAIL];
     with FooterTruncated(NUMBER) [NUMBER_TEXT];
-    plain StatementLabel;
     term ColumnNull;
     plain SelectConnection;
     plain SelectConnectionHint;

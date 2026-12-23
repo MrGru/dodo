@@ -39,7 +39,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::component::IconNamed as _;
+use dodo_ui::{faint, ghost_small, pane_header, pane_title, scaled, surface, track};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -48,6 +48,7 @@ use gpui_kit::component::tree::{TreeEntry, tree};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
+use gpui_kit::component::{IconName, IconNamed as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -66,15 +67,10 @@ use crate::views::database::{
 
 /// The width of the disclosure column. Wide enough for the chevron, and every
 /// row reserves it so a leaf's label lines up with a folder's.
-const ARROW_WIDTH: gpui_kit::Pixels = px(14.);
+const ARROW_WIDTH: gpui_kit::Pixels = px(10.);
 
-/// The panel header's height — the redesign's 40px pane header, the same one
-/// the query side's tab row uses, so the two rules line up across the divider.
-pub(super) const PANE_HEADER_HEIGHT: gpui_kit::Pixels = px(40.);
-
-/// The text size the redesign sets data in: tree details, counts, the
-/// engine beside the picker's connection.
-pub(super) const DATA_TEXT: gpui_kit::Pixels = px(10.5);
+/// A tree row's height: the text and the air above and below it.
+const ROW_HEIGHT: gpui_kit::Pixels = px(28.);
 
 impl DatabaseView {
     /// The whole left panel: a header with the two actions that are not
@@ -86,7 +82,7 @@ impl DatabaseView {
         v_flex()
             .size_full()
             .min_w_0()
-            .bg(cx.theme().sidebar)
+            .bg(surface(cx))
             .child(self.render_header(cx))
             .when_some(store_error, |this, error| {
                 this.child(
@@ -122,31 +118,19 @@ impl DatabaseView {
     }
 
     fn render_header(&self, cx: &mut gpui_kit::Context<Self>) -> AnyElement {
-        h_flex()
-            .w_full()
-            .h(PANE_HEADER_HEIGHT)
-            .flex_shrink_0()
-            .px_3()
-            .gap_2()
-            .items_center()
-            .justify_between()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                div()
-                    .text_xs()
-                    .font_semibold()
-                    .truncate()
-                    .child(t(database::Text::Connections, cx)),
-            )
+        let quiet = faint(cx);
+        pane_header(cx)
+            .child(pane_title(t(database::Text::Connections, cx)))
             .child(
                 h_flex()
+                    .flex_shrink_0()
                     .gap_1()
                     .child(
                         Button::new("db-search-catalogs")
                             .ghost()
                             .xsmall()
                             .icon(AppIcon::Search)
+                            .text_color(quiet)
                             .tooltip(t(db_catalog::Text::CatalogSearch, cx))
                             .disabled(!self.can_search_catalogs())
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -158,6 +142,7 @@ impl DatabaseView {
                             .ghost()
                             .xsmall()
                             .icon(AppIcon::Refresh)
+                            .text_color(quiet)
                             .tooltip(t(database::Text::RefreshTree, cx))
                             // Refresh re-reads the *selected* connection, which
                             // is the only one the word can mean once the tree
@@ -166,10 +151,9 @@ impl DatabaseView {
                             .on_click(cx.listener(|this, _, _, cx| this.refresh_tree(cx))),
                     )
                     .child(
-                        Button::new("db-new-connection")
-                            .ghost()
-                            .xsmall()
-                            .icon(AppIcon::Plus)
+                        ghost_small("db-new-connection", "+", false, cx)
+                            .ml_1()
+                            .accessibility_label(t(db_connection::Text::NewConnection, cx))
                             .tooltip(t(db_connection::Text::NewConnection, cx))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let draft = this.connections.draft(Engine::PostgreSql);
@@ -186,49 +170,37 @@ impl DatabaseView {
     /// does not connect.
     fn render_picker(&self, cx: &mut gpui_kit::Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let mono = theme.mono_font_family.clone();
-
-        let trigger = match self.connections.selected() {
-            Some(profile) => h_flex()
-                .w_full()
-                .min_w_0()
-                .gap_2()
-                .child(
-                    div()
-                        .size(px(6.))
-                        .rounded_full()
-                        .flex_shrink_0()
-                        .bg(status_color(self.connections.status(profile.id), cx)),
+        let (dot, label) = match self.connections.selected() {
+            Some(profile) => (
+                Some(status_color(self.connections.status(profile.id), cx)),
+                format!(
+                    "{} ({})",
+                    profile.display_name(),
+                    profile.engine.display_name()
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_left()
-                        .truncate()
-                        .font_medium()
-                        .child(SharedString::from(profile.display_name())),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .font_family(mono)
-                        .text_size(DATA_TEXT)
-                        .text_color(muted)
-                        .child(profile.engine.display_name()),
-                ),
-            None => h_flex().w_full().min_w_0().child(
+                .into(),
+            ),
+            None => (None, t(db_query::Text::SelectConnection, cx)),
+        };
+        let trigger = h_flex()
+            .w_full()
+            .min_w_0()
+            .gap(px(7.))
+            .children(dot.map(|dot| div().size(px(6.)).rounded_full().flex_shrink_0().bg(dot)))
+            .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .text_left()
                     .truncate()
-                    .text_color(muted)
-                    .child(t(db_query::Text::SelectConnection, cx)),
-            ),
-        }
-        .child(Icon::new(AppIcon::ChevronDown).xsmall().text_color(muted));
+                    .text_size(scaled(12.))
+                    .child(label),
+            )
+            .child(
+                Icon::new(IconName::ChevronsUpDown)
+                    .size(px(12.))
+                    .text_color(faint(cx)),
+            );
 
         // Owned, because the menu builder is `'static` and runs after this
         // frame. The label is the connection's own name and its engine — both
@@ -258,10 +230,11 @@ impl DatabaseView {
             .child(
                 Button::new("db-connection-picker")
                     .w_full()
-                    .small()
-                    .outline()
-                    .px_2()
-                    .bg(theme.background)
+                    .h(px(30.))
+                    .px(px(9.))
+                    .border_color(theme.input)
+                    .bg(track(cx))
+                    .text_color(theme.muted_foreground)
                     .tooltip(t(db_query::Text::SelectConnection, cx))
                     .child(trigger)
                     .dropdown_menu(move |menu, _, _| {
@@ -315,23 +288,33 @@ impl DatabaseView {
         row_looks(&self.outline(), &self.connections, &mut looks, cx);
         let looks = Rc::new(looks);
 
-        let muted = cx.theme().muted_foreground;
-        let mono = cx.theme().mono_font_family.clone();
-        // The row the Execute button will run against. With several roots in
-        // one tree this is the only thing on screen that says which, so it is
-        // marked rather than merely bolded.
-        let accent = cx.theme().accent;
-        let radius = cx.theme().radius;
+        let ink = Ink {
+            text: cx.theme().foreground,
+            secondary: cx.theme().muted_foreground,
+            faint: faint(cx),
+            accent: cx.theme().primary,
+            mono: cx.theme().mono_font_family.clone(),
+        };
+        let active_ground = cx.theme().list_active;
+        // The connection the Execute button runs against, and the object whose
+        // detail is open: the two rows the right side of the page is about.
         let selected_connection = self.connections.selected_id();
+        let shown = self
+            .detail
+            .as_ref()
+            .map(|detail| (detail.connection, detail.target.node.clone()));
         let view = cx.entity();
 
-        tree(&self.tree_state, {
+        let rows = tree(&self.tree_state, {
             let looks = looks.clone();
             let view = view.clone();
             move |ix, entry, _selected, _window, _cx| {
                 let item = entry.item();
                 let row = ListItem::new(ix)
                     .w_full()
+                    .h(ROW_HEIGHT)
+                    .py_0()
+                    .rounded(px(6.))
                     .pl(TREE_INDENT * entry.depth() + TREE_PADDING)
                     .pr(TREE_PADDING);
 
@@ -347,25 +330,42 @@ impl DatabaseView {
                             entry,
                             look,
                             item.label.clone(),
-                            selected.then_some((accent, radius)),
+                            selected,
+                            &ink,
                         ))
+                    }
+                    Some(RowLook::Group { count }) => {
+                        row.child(group_row(entry, item.label.clone(), *count, &ink))
                     }
                     Some(RowLook::Object {
                         icon,
                         detail,
-                        muted: is_muted,
+                        muted,
                         open,
                     }) => {
-                        let row = row.child(object_row(
-                            entry,
-                            *icon,
-                            item.label.clone(),
-                            detail.clone(),
-                            *is_muted,
-                            muted,
-                            mono.clone(),
-                        ));
-                        match (open.clone(), RowRef::parse(&item.id)) {
+                        let reference = RowRef::parse(&item.id);
+                        let active = shown.as_ref().is_some_and(|(connection, node)| {
+                            reference.as_ref().is_some_and(|row| {
+                                row.connection == *connection && row.node.as_ref() == Some(node)
+                            })
+                        });
+                        let row =
+                            row.when(active, |this| this.bg(active_ground))
+                                .child(object_row(
+                                    entry,
+                                    *icon,
+                                    item.label.clone(),
+                                    detail.clone(),
+                                    if active {
+                                        ink.accent
+                                    } else if *muted {
+                                        ink.faint
+                                    } else {
+                                        ink.secondary
+                                    },
+                                    &ink,
+                                ));
+                        match (open.clone(), reference) {
                             (Some(target), Some(reference)) => {
                                 let view = view.clone();
                                 row.on_click(move |event, _, cx| {
@@ -383,15 +383,7 @@ impl DatabaseView {
                     // Only reachable if the outline and the look map disagree,
                     // which they cannot — but a panic here would be a crash on
                     // a redraw.
-                    None => row.child(object_row(
-                        entry,
-                        AppIcon::File,
-                        item.label.clone(),
-                        None,
-                        false,
-                        muted,
-                        mono.clone(),
-                    )),
+                    None => row.child(group_row(entry, item.label.clone(), None, &ink)),
                 }
             }
         })
@@ -403,9 +395,22 @@ impl DatabaseView {
             };
             connection_menu(menu, look, &view, cx)
         })
-        .size_full()
-        .into_any_element()
+        .size_full();
+
+        // The inset is the container's rather than each row's, so a row's
+        // hover and active grounds stop short of the panel's edge.
+        div().size_full().px(px(6.)).child(rows).into_any_element()
     }
+}
+
+/// The colours and the data face the tree's rows are drawn in, resolved once
+/// for all of them.
+struct Ink {
+    text: gpui_kit::Hsla,
+    secondary: gpui_kit::Hsla,
+    faint: gpui_kit::Hsla,
+    accent: gpui_kit::Hsla,
+    mono: SharedString,
 }
 
 /// A connection's root row: the disclosure arrow, the engine's mark, the status
@@ -414,20 +419,17 @@ fn connection_row(
     entry: &TreeEntry,
     look: &ConnectionLook,
     label: SharedString,
-    selected: Option<(gpui_kit::Hsla, gpui_kit::Pixels)>,
+    selected: bool,
+    ink: &Ink,
 ) -> AnyElement {
     let details = look.details.clone();
-    let is_selected = selected.is_some();
 
     h_flex()
         .id(("db-connection", look.id as usize))
         .w_full()
         .gap_1p5()
         .items_center()
-        .when_some(selected, |this, (accent, radius)| {
-            this.px_1().bg(accent).rounded(radius)
-        })
-        .child(disclosure(entry))
+        .child(disclosure(entry, ink))
         .child(engine_glyph(look.icon))
         // The dot and the word both: a colour alone is not a label, and two of
         // the four states differ only by hue.
@@ -442,15 +444,16 @@ fn connection_row(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_xs()
+                .text_size(scaled(12.))
                 .truncate()
-                .when(is_selected, |this| this.font_medium())
+                .text_color(if selected { ink.text } else { ink.secondary })
+                .when(selected, |this| this.font_medium())
                 .child(label),
         )
         .child(
             div()
                 .flex_shrink_0()
-                .text_xs()
+                .text_size(scaled(10.5))
                 .text_color(look.dot)
                 .child(look.status.clone()),
         )
@@ -503,30 +506,62 @@ fn detail_card(details: &[(SharedString, SharedString)], cx: &gpui_kit::App) -> 
         .into_any_element()
 }
 
-/// An object row — a database, a schema, a table, a column, or a placeholder.
+/// The caption over the rows it holds: "Tables · 5".
+fn group_row(
+    entry: &TreeEntry,
+    label: SharedString,
+    count: Option<usize>,
+    ink: &Ink,
+) -> AnyElement {
+    h_flex()
+        .w_full()
+        .gap_1()
+        .items_center()
+        .child(disclosure(entry, ink))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(scaled(10.5))
+                .font_semibold()
+                .text_color(ink.faint)
+                .child(match count {
+                    Some(count) => format!("{label} · {count}").into(),
+                    None => label,
+                }),
+        )
+        .into_any_element()
+}
+
+/// An object row — a table, a view, a column, a key, or a placeholder.
 fn object_row(
     entry: &TreeEntry,
     icon: AppIcon,
     label: SharedString,
     detail: Option<SharedString>,
-    is_muted: bool,
-    muted: gpui_kit::Hsla,
-    mono: SharedString,
+    color: gpui_kit::Hsla,
+    ink: &Ink,
 ) -> AnyElement {
+    let active = color == ink.accent;
     h_flex()
         .w_full()
         .gap_1p5()
         .items_center()
-        .child(disclosure(entry))
-        .child(Icon::new(icon).xsmall().flex_shrink_0())
+        .text_color(color)
+        .child(disclosure(entry, ink))
         .child(
-            // Short, fixed-length text: `flex_shrink_0` and no wrapping, so the
-            // dimmed detail beside it is what gives way.
-            div()
+            Icon::new(icon)
+                .size(px(12.))
                 .flex_shrink_0()
-                .whitespace_nowrap()
-                .text_xs()
-                .when(is_muted, |this| this.text_color(muted))
+                .text_color(if active { color } else { ink.faint }),
+        )
+        .child(
+            // The name gives way only once the dimmed detail beside it has.
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(scaled(12.))
+                .when(active, |this| this.font_medium())
                 .child(label),
         )
         // The dimmed trailing text — a table's row estimate, a column's type,
@@ -536,12 +571,12 @@ fn object_row(
             this.child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(36.))
                     .text_right()
-                    .font_family(mono)
-                    .text_size(DATA_TEXT)
+                    .font_family(ink.mono.clone())
+                    .text_size(scaled(10.5))
                     .truncate()
-                    .text_color(muted)
+                    .text_color(ink.faint)
                     .child(detail),
             )
         })
@@ -553,9 +588,10 @@ fn object_row(
 /// The tree widget draws no disclosure indicator of its own; this is the whole
 /// of it. `is_folder` is the widget's own `children.len() > 0`, which is why a
 /// node whose children have not loaded yet still needs a placeholder child.
-fn disclosure(entry: &TreeEntry) -> AnyElement {
+fn disclosure(entry: &TreeEntry, ink: &Ink) -> AnyElement {
+    let column = div().w(ARROW_WIDTH).flex_shrink_0();
     if !entry.is_folder() {
-        return div().w(ARROW_WIDTH).flex_shrink_0().into_any_element();
+        return column.into_any_element();
     }
 
     let icon = if entry.is_expanded() {
@@ -563,10 +599,8 @@ fn disclosure(entry: &TreeEntry) -> AnyElement {
     } else {
         AppIcon::ChevronRight
     };
-    div()
-        .w(ARROW_WIDTH)
-        .flex_shrink_0()
-        .child(Icon::new(icon).xsmall())
+    column
+        .child(Icon::new(icon).size(px(10.)).text_color(ink.faint))
         .into_any_element()
 }
 

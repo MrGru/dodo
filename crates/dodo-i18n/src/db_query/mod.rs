@@ -30,7 +30,6 @@ pub enum Text {
     FooterElapsed(String),
     /// The page bound stopped the read: how many rows are shown.
     FooterTruncated(usize),
-    StatementLabel,
     ColumnNull,
     SelectConnection,
     SelectConnectionHint,
