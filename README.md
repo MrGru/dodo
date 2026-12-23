@@ -60,7 +60,7 @@ Format, minify, sort keys, and validate JSON as you type, with syntax highlighti
 
 Encode and decode Base64, URL, and Hex data as you type, plus inspect a JWT: its colour-coded parts, header, payload and expiry.
 
-![Encoder / Decoder](docs/screenshots/encoder-decoder.png)
+![Encoder / JWT](docs/screenshots/encoder-decoder.png)
 
 ### Input & Language
 
@@ -72,13 +72,13 @@ Built-in Vietnamese Telex/VNI input for macOS and Windows with configurable lang
 
 Paste a JSON blob, JWT, `curl` command, or database URI and Dodo can automatically open the right tool with the content already loaded.
 
-Use `Cmd/Ctrl + V` or simply `p` when no input field is focused.
+Use `Cmd/Ctrl + V` or simply `p` when no input field is focused, or press `Cmd/Ctrl + K` to open Spotlight and see what was detected before jumping.
 
 ![Quick Navigation](docs/screenshots/quick-navigation.png)
 
 ## Settings
 
-Customize themes, language, appearance, enabled features, sidebar order, Quick Navigation, startup behavior, input method, and more.
+Customize themes, language, appearance, enabled features, sidebar order, Quick Navigation, startup behavior, and more.
 
 ![Settings](docs/screenshots/settings.png)
 
