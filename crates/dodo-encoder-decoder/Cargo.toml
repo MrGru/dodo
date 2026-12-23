@@ -8,6 +8,7 @@ description = "dodo's Encoder/Decoder tool."
 # These are exactly the dependencies the tool used in `src/encoder_decoder.rs`.
 [dependencies]
 dodo-i18n = { path = "../dodo-i18n", features = ["gpui"] }
+dodo-ui = { path = "../dodo-ui" }
 gpui-kit = { package = "gpui-kit", version = "1.0", default-features = false, features = ["gpui-pre", "x11", "component"] }
 base64 = "0.22.1"
 percent-encoding = "2.3.2"

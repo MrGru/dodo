@@ -223,6 +223,7 @@ fn edge_to_edge(view: View) -> bool {
             | View::Mermaid
             | View::Cleaner
             | View::JsonFormatter
+            | View::EncoderDecoder
     )
 }
 

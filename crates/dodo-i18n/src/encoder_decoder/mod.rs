@@ -37,8 +37,27 @@ pub enum Text {
     FormatLabel,
     EncodeButton,
     DecodeButton,
-    InputLabel,
-    OutputLabel,
+    /// The input pane's title when encoding.
+    PlainTextInput,
+    /// The output pane's title when decoding.
+    PlainTextOutput,
+    /// "{format} Input" — the input pane's title when decoding. `format` is
+    /// the mode's own name, already translated.
+    FormatInput(String),
+    /// "{format} Output (Live)" — the output pane's title when encoding.
+    FormatOutput(String),
+    UrlOutput,
+    HexOutput,
+    /// The JWT input pane's title.
+    JwtInput,
+    /// "HS256 · 3 segments" — `alg` is the header's own, kept verbatim.
+    JwtSegments {
+        alg: String,
+    },
+    /// The Header card's caption: what its fields say.
+    JwtHeaderCaption,
+    /// The Payload card's title, where the legend says just "Payload".
+    JwtPayloadClaims,
     JwtHeaderLabel,
     JwtPayloadLabel,
     JwtSignatureLabel,
@@ -49,7 +68,9 @@ pub enum Text {
     FormatUrl,
     FormatHex,
     FormatJwt,
-    LiveTag,
+    /// The live badge, by direction.
+    LiveDecode,
+    LiveEncode,
     CopyResult,
     JwtNotVerified,
     JwtValidFor(Span),

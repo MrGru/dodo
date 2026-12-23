@@ -1859,6 +1859,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "dodo-i18n",
+ "dodo-ui",
  "gpui-kit",
  "percent-encoding",
  "serde_json",

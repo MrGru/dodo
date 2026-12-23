@@ -10,8 +10,9 @@
 //! editors can be written without feeding back into the input, and why
 //! [`EncoderDecoder::accept_decode`] converts by hand after loading.
 //!
-//! **The JWT view** shows the token again with its three parts coloured
-//! (header, payload, signature), the header's `alg`, and an `exp` badge. The
+//! **The JWT view** colours the token's three parts where it was typed
+//! (header, payload, signature), and shows the header's `alg` and an `exp`
+//! badge. The
 //! badge is worked out in `render` from the stored `exp` and the clock —
 //! one subtraction — so it is current whenever the pane draws, and the shell's
 //! status bar reads the same answer through [`EncoderDecoder::status_detail`].
@@ -22,13 +23,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use dodo_i18n as i18n;
 
-use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
-use gpui_kit::component::input::{Editor, EditorState, InputEvent, Textarea, TextareaState};
-use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{
-    ActiveTheme, IconName, Selectable as _, Sizable, StyledExt as _, h_flex, v_flex,
+use dodo_ui::{code_editor, faint, ghost, pane_title, scaled, segmented, surface, tag, track};
+use gpui_kit::component::input::{
+    EditorState, InputEvent, RopeExt as _, TextDecoration, Textarea, TextareaState,
 };
+use gpui_kit::component::{ActiveTheme, StyledExt as _, Theme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -92,6 +91,22 @@ enum Direction {
     Decode,
 }
 
+/// How tall the token's box is in rows, empty and at most. Past that it
+/// scrolls.
+const TOKEN_ROWS: (usize, usize) = (4, 24);
+
+/// A JWT header this short is shown on one line.
+const ONE_LINE_HEADER: usize = 72;
+
+/// The design's side padding, inside a pane and inside a card.
+const PANE_PADDING: f32 = 14.;
+const CARD_PADDING: f32 = 12.;
+
+/// A code line's height in the cards' editors, and the padding the editor
+/// adds above and below its lines.
+const EDITOR_LINE: f32 = 18.;
+const EDITOR_PADDING: f32 = 9.;
+
 /// The pane layout flips only when two editors would become cramped.
 const HORIZONTAL_PANES_MIN_WIDTH: f32 = 640.;
 
@@ -131,9 +146,9 @@ fn format_label(format: Format) -> encoder_decoder::Text {
 /// token that decoded.
 #[derive(Clone)]
 struct JwtSummary {
-    token: SharedString,
-    /// Byte ranges of header, payload and signature in `token`.
+    /// Byte ranges of header, payload and signature in the input.
     parts: [Range<usize>; 3],
+    signature: SharedString,
     alg: Option<SharedString>,
     exp: Option<i64>,
 }
@@ -159,7 +174,7 @@ pub struct EncoderDecoder {
     /// state rather than being rebuilt every frame, so
     /// [`Self::sync_language`] pushes new text into them when this goes stale.
     language: Language,
-    _input_changed: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl EncoderDecoder {
@@ -169,6 +184,7 @@ impl EncoderDecoder {
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .soft_wrap(true)
+                .auto_grow(TOKEN_ROWS.0, TOKEN_ROWS.1)
                 .placeholder(input_placeholder)
         });
         let output_placeholder = t(encoder_decoder::Text::EncoderOutputPlaceholder, cx);
@@ -180,14 +196,20 @@ impl EncoderDecoder {
         let jwt_header = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language("json")
+                .line_number(false)
+                .folding(false)
+                .indent_guides(false)
                 .soft_wrap(true)
         });
         let jwt_payload = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language("json")
+                .line_number(false)
+                .folding(false)
+                .indent_guides(false)
                 .soft_wrap(true)
         });
-        let _input_changed = cx.subscribe_in(
+        let input_changed = cx.subscribe_in(
             &input,
             window,
             |this: &mut Self, _, event: &InputEvent, window, cx| {
@@ -207,7 +229,11 @@ impl EncoderDecoder {
             jwt: None,
             error: None,
             language,
-            _input_changed,
+            _subscriptions: [
+                input_changed,
+                // The token's colours are the theme's as of when they were set.
+                cx.observe_global::<Theme>(|this, cx| this.color_token(cx)),
+            ],
         }
     }
 
@@ -238,8 +264,37 @@ impl EncoderDecoder {
     }
 
     fn select_format(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
-        self.format = format;
+        self.set_format(format, cx);
         self.convert(window, cx);
+    }
+
+    /// The token's box is as tall as the token; every other input fills its
+    /// pane and must not be held open by a long text.
+    fn set_format(&mut self, format: Format, cx: &mut Context<Self>) {
+        self.format = format;
+        let (min, max) = if format == Format::Jwt {
+            TOKEN_ROWS
+        } else {
+            (1, 1)
+        };
+        self.input
+            .update(cx, |state, cx| state.set_auto_grow(min, max, cx));
+    }
+
+    /// Colours the three parts of the token in the input, or clears them when
+    /// it holds none.
+    fn color_token(&self, cx: &mut Context<Self>) {
+        let decorations = match &self.jwt {
+            Some(jwt) if self.format == Format::Jwt => jwt
+                .parts
+                .iter()
+                .zip(Self::part_colors(cx))
+                .map(|(range, color)| TextDecoration::new(range.clone(), color.into()))
+                .collect(),
+            _ => Vec::new(),
+        };
+        self.input
+            .update(cx, |state, cx| state.set_decorations(decorations, cx));
     }
 
     fn select_direction(
@@ -265,7 +320,7 @@ impl EncoderDecoder {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.format = format;
+        self.set_format(format, cx);
         self.direction = Direction::Decode;
         self.input.update(cx, |state, cx| {
             state.set_value(text, window, cx);
@@ -292,6 +347,12 @@ impl EncoderDecoder {
     /// Re-runs the selected conversion over the whole input. An empty input
     /// clears the result rather than reporting an error.
     fn convert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.convert_input(window, cx);
+        self.color_token(cx);
+        cx.notify();
+    }
+
+    fn convert_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let source = self.input.read(cx).value().to_string();
         if source.trim().is_empty() {
             self.error = None;
@@ -301,11 +362,11 @@ impl EncoderDecoder {
             }
             self.output
                 .update(cx, |state, cx| state.set_value("", window, cx));
-            cx.notify();
             return;
         }
         if self.format == Format::Jwt {
-            self.decode_jwt(source.trim(), window, cx);
+            let start = source.len() - source.trim_start().len();
+            self.decode_jwt(source.trim(), start, window, cx);
             return;
         }
         match convert_text(self.format, self.direction, &source) {
@@ -316,20 +377,29 @@ impl EncoderDecoder {
             }
             Err(error) => self.error = Some(error),
         }
-        cx.notify();
     }
 
-    fn decode_jwt(&mut self, token: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// `start` is where `token` begins in the input.
+    fn decode_jwt(
+        &mut self,
+        token: &str,
+        start: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match split_jwt(token) {
             Ok(decoded) => {
                 self.error = None;
+                let header = one_line(decoded.header);
                 self.jwt_header
-                    .update(cx, |state, cx| state.set_value(decoded.header, window, cx));
+                    .update(cx, |state, cx| state.set_value(header, window, cx));
                 self.jwt_payload
                     .update(cx, |state, cx| state.set_value(decoded.payload, window, cx));
                 self.jwt = Some(JwtSummary {
-                    token: SharedString::from(token.to_string()),
-                    parts: decoded.parts,
+                    signature: SharedString::from(token[decoded.parts[2].clone()].to_string()),
+                    parts: decoded
+                        .parts
+                        .map(|part| start + part.start..start + part.end),
                     alg: decoded.alg.map(SharedString::from),
                     exp: decoded.exp,
                 });
@@ -339,7 +409,6 @@ impl EncoderDecoder {
                 self.jwt = None;
             }
         }
-        cx.notify();
     }
 
     /// Copies what the right-hand pane shows: the output, or a JWT's payload.
@@ -355,58 +424,30 @@ impl EncoderDecoder {
     fn error_banner(&self, cx: &App) -> Option<impl IntoElement> {
         self.error.clone().map(|error| t(error, cx)).map(|error| {
             div()
-                .rounded(cx.theme().radius)
-                .border_1()
-                .border_color(cx.theme().danger)
+                .w_full()
+                .flex_shrink_0()
+                .border_b_1()
+                .border_color(cx.theme().border)
                 .bg(cx.theme().danger.opacity(0.1))
                 .text_color(cx.theme().danger)
-                .text_sm()
-                .px_3()
+                .text_size(scaled(12.))
+                .px(px(PANE_PADDING))
                 .py_2()
                 .child(error)
         })
     }
 
-    fn tag(label: SharedString, color: Hsla, cx: &App) -> Tag {
-        Tag::custom(color.opacity(0.14), color, color.opacity(0.))
-            .small()
-            .rounded(px(5.))
-            .child(
-                div()
-                    .font_semibold()
-                    .text_size(px(10.5))
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .child(label),
-            )
-    }
-
-    fn textarea(state: &Entity<TextareaState>, cx: &App) -> impl IntoElement {
-        div()
-            .flex_1()
-            .min_h_0()
-            .rounded(cx.theme().radius)
-            .border_1()
+    /// A text box on the quiet ground, its text the design's `size`.
+    fn textarea(state: &Entity<TextareaState>, size: f32, cx: &App) -> Textarea {
+        Textarea::new(state)
+            .bg(track(cx))
             .border_color(cx.theme().border)
-            .child(
-                Textarea::new(state)
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .text_size(cx.theme().mono_font_size)
-                    .size_full(),
-            )
-    }
-
-    fn label(text: Str, cx: &App) -> Div {
-        div().text_sm().font_bold().child(t(text, cx))
-    }
-
-    fn textarea_pane(label: Str, state: &Entity<TextareaState>, cx: &App) -> Div {
-        v_flex()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .gap_1()
-            .child(Self::label(label, cx))
-            .child(Self::textarea(state, cx))
+            .rounded(cx.theme().radius_lg)
+            // On top of the 10px or so the textarea keeps around its text.
+            .p_1()
+            .font_family(cx.theme().mono_font_family.clone())
+            .text_size(scaled(size))
+            .line_height(relative(1.75))
     }
 
     /// The JWT colours: the theme's red, primary and green, as the template's
@@ -416,115 +457,75 @@ impl EncoderDecoder {
         [theme.red, theme.primary, theme.green]
     }
 
-    /// The input pane in JWT mode: the token as typed, then once more with
-    /// its three parts coloured, and the colours' legend.
+    /// The input pane in JWT mode: the token, its parts in their colours, and
+    /// the colours' legend.
     fn jwt_input_pane(&self, cx: &App) -> Div {
-        let colors = Self::part_colors(cx);
         let title = h_flex()
             .justify_between()
-            .items_center()
             .gap_2()
-            .child(Self::label(encoder_decoder::Text::InputLabel.into(), cx))
-            .children(
-                self.jwt
-                    .as_ref()
-                    .and_then(|jwt| jwt.alg.clone())
-                    .map(|alg| Self::tag(alg, cx.theme().muted_foreground, cx)),
-            );
-        let token = self.jwt.as_ref().map(|jwt| {
-            let highlights = jwt
-                .parts
-                .iter()
-                .zip(colors)
-                .map(|(range, color)| {
-                    let style = HighlightStyle {
-                        color: Some(color),
-                        ..Default::default()
-                    };
-                    (range.clone(), style)
-                })
-                .collect::<Vec<_>>();
-            div()
-                .id("jwt-token")
-                .max_h(px(180.))
-                .overflow_y_scroll()
-                .rounded(cx.theme().radius)
-                .border_1()
-                .border_color(cx.theme().border)
-                .bg(cx.theme().muted)
-                .px_3()
-                .py_2()
-                .font_family(cx.theme().mono_font_family.clone())
-                .text_size(cx.theme().mono_font_size)
-                .text_color(cx.theme().muted_foreground)
-                .child(StyledText::new(jwt.token.clone()).with_highlights(highlights))
-        });
-        let legend = self.jwt.as_ref().map(|_| {
-            h_flex().flex_wrap().gap_3().text_xs().children(
-                [
-                    encoder_decoder::Text::JwtHeaderLabel,
-                    encoder_decoder::Text::JwtPayloadLabel,
-                    encoder_decoder::Text::JwtSignatureLabel,
-                ]
-                .into_iter()
-                .zip(colors)
-                .map(|(label, color)| {
-                    h_flex()
-                        .gap_1()
-                        .items_center()
-                        .child(div().size_2().rounded_full().bg(color))
-                        .child(
-                            div()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(t(label, cx)),
-                        )
-                }),
-            )
-        });
+            .child(pane_title(t(encoder_decoder::Text::JwtInput, cx)))
+            .children(self.jwt.as_ref().map(|jwt| {
+                let alg = jwt.alg.as_deref().unwrap_or("JWT").to_string();
+                tag(t(encoder_decoder::Text::JwtSegments { alg }, cx), None, cx)
+            }));
+        let legend = h_flex().flex_wrap().gap_2().children(
+            [
+                encoder_decoder::Text::JwtHeaderLabel,
+                encoder_decoder::Text::JwtPayloadLabel,
+                encoder_decoder::Text::JwtSignatureLabel,
+            ]
+            .into_iter()
+            .zip(Self::part_colors(cx))
+            .map(|(label, color)| {
+                h_flex()
+                    .gap_1()
+                    .text_size(scaled(11.))
+                    .text_color(faint(cx))
+                    .child(div().size_2().rounded_full().bg(color))
+                    .child(t(label, cx))
+            }),
+        );
 
         v_flex()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .gap_2()
+            .p(px(PANE_PADDING))
+            .gap_2p5()
             .child(title)
-            .child(Self::textarea(&self.input, cx))
-            .children(token)
-            .children(legend)
+            .child(Self::textarea(&self.input, 12.5, cx))
+            .child(legend)
     }
 
     /// A titled card: the template's `enc-card`.
-    fn card(title: Str, color: Hsla, badge: Option<Tag>, cx: &App) -> Div {
+    fn card(title: Str, color: Hsla, note: Option<AnyElement>, cx: &App) -> Div {
         v_flex()
+            .flex_none()
             .min_w_0()
             .overflow_hidden()
-            .rounded(cx.theme().radius)
+            .rounded(cx.theme().radius_lg)
             .border_1()
             .border_color(cx.theme().border)
-            .bg(cx.theme().sidebar)
+            .bg(surface(cx))
             .child(
                 h_flex()
                     .justify_between()
-                    .items_center()
                     .gap_2()
-                    .px_3()
-                    .py_1p5()
+                    .px(px(CARD_PADDING))
+                    .min_h(px(33.))
+                    .py_1()
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .text_xs()
+                    .text_size(scaled(11.5))
                     .font_semibold()
                     .child(div().text_color(color).child(t(title, cx)))
-                    .children(badge),
+                    .children(note),
             )
     }
 
+    /// A card's JSON, as tall as its lines.
     fn editor(state: &Entity<EditorState>, cx: &App) -> impl IntoElement {
-        div().flex_1().min_h_0().child(
-            Editor::new(state)
-                .font_family(cx.theme().mono_font_family.clone())
-                .text_size(cx.theme().mono_font_size)
-                .size_full(),
-        )
+        let lines = state.read(cx).text().lines_len() as f32;
+        div()
+            .h(scaled(lines * EDITOR_LINE + 2. * EDITOR_PADDING))
+            .child(code_editor(state, cx))
     }
 
     /// The output pane in JWT mode: header, payload and signature cards.
@@ -537,179 +538,228 @@ impl EncoderDecoder {
             } else {
                 cx.theme().danger
             };
-            Self::tag(t(text, cx), color, cx)
+            tag(t(text, cx), Some(color), cx).into_any_element()
         });
-        let signature_text = self
-            .jwt
-            .as_ref()
-            .map(|jwt| {
-                jwt.token
-                    .get(jwt.parts[2].clone())
-                    .unwrap_or_default()
-                    .to_string()
-            })
-            .unwrap_or_default();
+        let caption = div()
+            .font_family(cx.theme().mono_font_family.clone())
+            .font_weight(FontWeight::NORMAL)
+            .text_size(scaled(10.5))
+            .text_color(faint(cx))
+            .child(t(encoder_decoder::Text::JwtHeaderCaption, cx));
 
         v_flex()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .gap_2()
+            .p(px(PANE_PADDING))
+            .gap_3()
             .child(
                 Self::card(
                     encoder_decoder::Text::JwtHeaderLabel.into(),
                     header,
-                    None,
+                    Some(caption.into_any_element()),
                     cx,
                 )
-                .h(px(120.))
-                .flex_none()
                 .child(Self::editor(&self.jwt_header, cx)),
             )
             .child(
                 Self::card(
-                    encoder_decoder::Text::JwtPayloadLabel.into(),
+                    encoder_decoder::Text::JwtPayloadClaims.into(),
                     payload,
                     exp_badge,
                     cx,
                 )
-                .flex_1()
-                .min_h(px(120.))
                 .child(Self::editor(&self.jwt_payload, cx)),
             )
             .child(
                 Self::card(
                     encoder_decoder::Text::JwtSignatureLabel.into(),
                     signature,
-                    Some(Self::tag(
-                        t(encoder_decoder::Text::JwtNotVerified, cx),
-                        cx.theme().warning,
-                        cx,
-                    )),
+                    Some(
+                        tag(
+                            t(encoder_decoder::Text::JwtNotVerified, cx),
+                            Some(cx.theme().warning),
+                            cx,
+                        )
+                        .into_any_element(),
+                    ),
                     cx,
                 )
-                .flex_none()
                 .child(
                     div()
                         .min_h(px(36.))
-                        .px_3()
-                        .py_2()
+                        .px(px(CARD_PADDING))
+                        .py_2p5()
                         .font_family(cx.theme().mono_font_family.clone())
-                        .text_size(cx.theme().mono_font_size)
-                        .text_color(signature)
-                        .child(signature_text),
+                        .text_size(scaled(12.))
+                        .text_color(cx.theme().muted_foreground)
+                        .children(self.jwt.as_ref().map(|jwt| jwt.signature.clone())),
                 ),
             )
     }
 
-    fn panes(&self, layout: PaneLayout, cx: &App) -> AnyElement {
-        let (input, output) = if self.format == Format::Jwt {
-            (self.jwt_input_pane(cx), self.jwt_output_pane(cx))
-        } else {
-            (
-                Self::textarea_pane(encoder_decoder::Text::InputLabel.into(), &self.input, cx),
-                Self::textarea_pane(encoder_decoder::Text::OutputLabel.into(), &self.output, cx),
-            )
-        };
-        let panes = match layout {
-            PaneLayout::Horizontal => h_flex().items_stretch(),
-            PaneLayout::Vertical => v_flex(),
-        };
-        panes
-            .size_full()
+    /// One side of Base64/URL/Hex: a title over a box that fills the pane.
+    fn text_pane(title: encoder_decoder::Text, text: Textarea, cx: &App) -> Div {
+        v_flex()
+            .flex_1()
             .min_w_0()
             .min_h_0()
-            .gap_3()
-            .child(input)
-            .child(output)
-            .into_any_element()
+            .p(px(PANE_PADDING))
+            .gap_2()
+            .child(pane_title(t(title, cx)))
+            .child(div().flex_1().min_h_0().child(text.size_full()))
     }
 
-    /// Encode | Decode, the same single-select `ButtonGroup` shape as the JSON
-    /// formatter's Split Tree | Raw Only.
-    fn direction_switch(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let segment = |id: &'static str, direction: Direction| {
-            let selected = self.direction == direction;
-            let button = Button::new(id)
-                .label(t(direction_label(direction), cx))
-                .selected(selected);
-            if selected { button.primary() } else { button }
+    fn panes(&self, layout: PaneLayout, cx: &App) -> AnyElement {
+        let border = cx.theme().border;
+        let divided = |input: Div| match layout {
+            PaneLayout::Horizontal => input.border_r_1().border_color(border),
+            PaneLayout::Vertical => input.border_b_1().border_color(border),
         };
-        ButtonGroup::new("encoder-direction")
-            .outline()
-            .compact()
-            .small()
-            .child(segment("encode", Direction::Encode))
-            .child(segment("decode", Direction::Decode))
-            .on_click(cx.listener(|this, selected: &Vec<usize>, window, cx| {
-                if let Some(index) = selected.first() {
-                    let direction = if *index == 0 {
-                        Direction::Encode
-                    } else {
-                        Direction::Decode
-                    };
-                    this.select_direction(direction, window, cx);
-                }
-            }))
+        if self.format != Format::Jwt {
+            let (input, output) = pane_titles(self.format, self.direction, cx);
+            let input = divided(Self::text_pane(
+                input,
+                Self::textarea(&self.input, 12.5, cx),
+                cx,
+            ));
+            let output = Self::text_pane(
+                output,
+                Self::textarea(&self.output, 12.5, cx).text_color(cx.theme().primary),
+                cx,
+            );
+            return match layout {
+                PaneLayout::Horizontal => h_flex().items_stretch(),
+                PaneLayout::Vertical => v_flex(),
+            }
+            .size_full()
+            .child(input)
+            .child(output)
+            .into_any_element();
+        }
+
+        let (input, output) = (self.jwt_input_pane(cx), self.jwt_output_pane(cx));
+        match layout {
+            PaneLayout::Horizontal => {
+                let column = |id: &'static str, pane: Div, share: f32| {
+                    div()
+                        .id(id)
+                        .flex_grow(share)
+                        .flex_basis(px(0.))
+                        .min_w_0()
+                        .h_full()
+                        .overflow_y_scroll()
+                        .child(pane)
+                };
+                h_flex()
+                    .items_stretch()
+                    .size_full()
+                    .child(
+                        column("jwt-token", input, 1.)
+                            .border_r_1()
+                            .border_color(border),
+                    )
+                    .child(column("jwt-parts", output, 1.15))
+                    .into_any_element()
+            }
+            PaneLayout::Vertical => div()
+                .id("jwt")
+                .size_full()
+                .overflow_y_scroll()
+                .child(divided(input))
+                .child(output)
+                .into_any_element(),
+        }
+    }
+
+    fn format_switch(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.weak_entity();
+        div()
+            .id("encoder-format-tabs")
+            .role(Role::Group)
+            .aria_label(t(encoder_decoder::Text::FormatLabel, cx))
+            .child(segmented(
+                "encoder-formats",
+                FORMATS
+                    .iter()
+                    .map(|(_, label)| (t(label.clone(), cx), None)),
+                format_index(self.format),
+                move |index, window, cx| {
+                    _ = this.update(cx, |this, cx| {
+                        this.select_format(format_at(index), window, cx);
+                    });
+                },
+                cx,
+            ))
+    }
+
+    /// Encode | Decode.
+    fn direction_switch(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.weak_entity();
+        segmented(
+            "encoder-direction",
+            [Direction::Encode, Direction::Decode]
+                .map(|direction| (t(direction_label(direction), cx), None)),
+            usize::from(self.direction == Direction::Decode),
+            move |index, window, cx| {
+                let direction = if index == 0 {
+                    Direction::Encode
+                } else {
+                    Direction::Decode
+                };
+                _ = this.update(cx, |this, cx| this.select_direction(direction, window, cx));
+            },
+            cx,
+        )
+    }
+
+    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let is_jwt = self.format == Format::Jwt;
+        let live = if is_jwt || self.direction == Direction::Decode {
+            encoder_decoder::Text::LiveDecode
+        } else {
+            encoder_decoder::Text::LiveEncode
+        };
+        h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .flex_wrap()
+            .justify_between()
+            .gap_2p5()
+            .px(px(PANE_PADDING))
+            .py_2p5()
+            .bg(surface(cx))
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(self.format_switch(cx))
+                    .when(!is_jwt, |this| this.child(self.direction_switch(cx))),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(tag(t(live, cx), Some(cx.theme().success), cx))
+                    .child(
+                        ghost(
+                            "copy-result",
+                            t(encoder_decoder::Text::CopyResult, cx),
+                            false,
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.copy_result(cx))),
+                    ),
+            )
     }
 }
 
 impl Render for EncoderDecoder {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_language(window, cx);
-
-        let is_jwt = self.format == Format::Jwt;
-        let selected = format_index(self.format);
         let this = cx.entity();
 
         v_flex()
             .size_full()
-            .gap_3()
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .items_center()
-                    .min_w_0()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("encoder-format-tabs")
-                            .role(Role::Group)
-                            .aria_label(t(encoder_decoder::Text::FormatLabel, cx))
-                            .flex_1()
-                            .min_w(px(200.))
-                            .overflow_hidden()
-                            .child(
-                                TabBar::new("encoder-formats")
-                                    .segmented()
-                                    .small()
-                                    .menu(true)
-                                    .selected_index(selected)
-                                    .children(
-                                        FORMATS.iter().map(|(_, label)| {
-                                            Tab::new().label(t(label.clone(), cx))
-                                        }),
-                                    )
-                                    .on_click(cx.listener(|this, index: &usize, window, cx| {
-                                        this.select_format(format_at(*index), window, cx);
-                                    })),
-                            ),
-                    )
-                    .when(!is_jwt, |this| this.child(self.direction_switch(cx)))
-                    .child(Self::tag(
-                        t(encoder_decoder::Text::LiveTag, cx),
-                        cx.theme().success,
-                        cx,
-                    ))
-                    .child(
-                        Button::new("copy-result")
-                            .icon(IconName::Copy)
-                            .label(t(encoder_decoder::Text::CopyResult, cx))
-                            .small()
-                            .outline()
-                            .on_click(cx.listener(|this, _, _, cx| this.copy_result(cx))),
-                    ),
-            )
+            .child(self.toolbar(cx))
             .children(self.error_banner(cx))
             .child(
                 div()
@@ -719,6 +769,33 @@ impl Render for EncoderDecoder {
                         this.read(cx).panes(pane_layout(size.width), cx)
                     })),
             )
+    }
+}
+
+/// What the two panes of Base64/URL/Hex hold, in the direction converted.
+fn pane_titles(
+    format: Format,
+    direction: Direction,
+    cx: &App,
+) -> (encoder_decoder::Text, encoder_decoder::Text) {
+    use encoder_decoder::Text;
+    let name = t(format_label(format), cx).to_string();
+    match (direction, format) {
+        (Direction::Decode, _) => (Text::FormatInput(name), Text::PlainTextOutput),
+        (Direction::Encode, Format::Url) => (Text::PlainTextInput, Text::UrlOutput),
+        (Direction::Encode, Format::Hex) => (Text::PlainTextInput, Text::HexOutput),
+        (Direction::Encode, _) => (Text::PlainTextInput, Text::FormatOutput(name)),
+    }
+}
+
+/// Pretty-printed JSON put back on one line when it is short. JSON escapes the
+/// line breaks inside a string, so every one here is layout.
+fn one_line(pretty: String) -> String {
+    let line = pretty.lines().map(str::trim).collect::<Vec<_>>().join(" ");
+    if line.len() <= ONE_LINE_HEADER {
+        line
+    } else {
+        pretty
     }
 }
 
@@ -920,7 +997,7 @@ fn render_jwt_json(value: &serde_json::Value, name: JwtPart) -> Result<String, S
 mod tests {
     use super::{
         B64_STANDARD, Direction, FORMATS, Format, PaneLayout, Span, convert_text, decode_base64,
-        decode_hex, decode_url, encode_hex, expiry, format_at, format_index, pane_layout,
+        decode_hex, decode_url, encode_hex, expiry, format_at, format_index, one_line, pane_layout,
         split_jwt,
     };
     use crate::i18n::encoder_decoder::Text;
@@ -988,6 +1065,14 @@ mod tests {
         );
         assert_eq!(expiry(10, 10), Text::JwtExpiredAgo(Span::Seconds(0)));
         assert_eq!(expiry(0, 150), Text::JwtExpiredAgo(Span::Minutes(2)));
+    }
+
+    #[test]
+    fn a_short_header_is_shown_on_one_line() {
+        let header = split_jwt("eyJhbGciOiJub25lIn0.e30.").unwrap().header;
+        assert_eq!(one_line(header), "{ \"alg\": \"none\" }");
+        let long = format!("{{\n  \"kid\": \"{}\"\n}}", "k".repeat(80));
+        assert_eq!(one_line(long.clone()), long);
     }
 
     #[test]
