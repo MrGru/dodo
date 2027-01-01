@@ -1,8 +1,8 @@
 //! Reading an environment file the user picked into [`Environment`]s.
 //!
-//! Two shapes are understood, for the same reason
-//! [`collection_import`](crate::services::collection_import)
-//! understands two:
+//! Two shapes are understood here. The other tools keep their environments
+//! inside the collection they export, so
+//! [`collection_import`](crate::services::collection_import) reads those:
 //!
 //! - **A Postman environment export** — `{ "name", "values": [{ "key",
 //!   "value", "enabled", "type" }] }`. Postman's *globals* export has the same

@@ -12,6 +12,9 @@ samples! {
     plain NoCollections;
     plain NoCollectionsHint;
     plain ImportCollection;
+    plain ImportFiles;
+    plain ImportFolder;
+    plain ImportFormats;
     plain NewCollection;
     plain New;
     plain TogglePanel;
@@ -22,6 +25,12 @@ samples! {
     plain MoreActions;
     with CollectionStoreError(DETAIL.into()) [DETAIL];
     with CollectionImportError(DETAIL.into()) [DETAIL];
+    plain ImportNothingFound;
+    with ImportFolderTooLarge(NUMBER as u64) [NUMBER_TEXT];
+    with ImportSummary { requests: NUMBER as u64, files: 77 } [NUMBER_TEXT, "77"];
+    with ImportedEnvironments(NUMBER as u64) [NUMBER_TEXT];
+    with ImportConflicts(DETAIL.into()) [DETAIL];
+    with ImportSkipped(DETAIL.into()) [DETAIL];
     plain History;
     plain NoHistory;
     plain NoHistoryHint;

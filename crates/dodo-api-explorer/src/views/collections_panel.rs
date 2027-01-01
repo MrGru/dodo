@@ -30,6 +30,7 @@ impl ApiExplorer {
     pub(super) fn render_collections_panel(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let query = self.search_input.read(cx).value().trim().to_lowercase();
         let error = self.collections.error();
+        let notices = self.collections.notices();
 
         v_flex()
             .size_full()
@@ -51,6 +52,23 @@ impl ApiExplorer {
                         .text_color(cx.theme().danger)
                         .bg(cx.theme().danger.opacity(0.08))
                         .child(t(error, cx)),
+                )
+            })
+            .when(!notices.is_empty(), |this| {
+                this.child(
+                    v_flex()
+                        .w_full()
+                        .gap_1()
+                        .px_3()
+                        .py_1p5()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .bg(cx.theme().muted.opacity(0.4))
+                        .children(
+                            notices
+                                .iter()
+                                .map(|notice| div().w_full().child(t(notice.clone(), cx))),
+                        ),
                 )
             })
             .child(
@@ -83,17 +101,7 @@ impl ApiExplorer {
         pane_header(cx)
             .child(pane_title(t(api_collections::Text::Collections, cx)).flex_1())
             .child(self.panel_switch(LeftPanel::History, cx))
-            .child(
-                Button::new("import-collection")
-                    .ghost()
-                    .xsmall()
-                    .icon(AppIcon::Import)
-                    .text_color(faint(cx))
-                    .tooltip(t(api_collections::Text::ImportCollection, cx))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.import_collections(cx);
-                    })),
-            )
+            .child(self.import_menu(cx))
             .child(
                 ghost_small(
                     "new-collection",
@@ -105,6 +113,76 @@ impl ApiExplorer {
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.create_collection(window, cx);
                 })),
+            )
+    }
+
+    /// The import button and its two ways in.
+    fn import_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let source = |key: &'static str,
+                      icon: AppIcon,
+                      label: api_collections::Text,
+                      folder: bool,
+                      cx: &mut Context<Self>| {
+            Button::new(key)
+                .ghost()
+                .xsmall()
+                .w_full()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .child(Icon::new(icon).size(px(13.)))
+                        .child(t(label, cx)),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.import_menu_open = false;
+                    this.import_collections(folder, cx);
+                    cx.notify();
+                }))
+        };
+
+        Popover::new("import-menu")
+            .open(self.import_menu_open)
+            .on_open_change(cx.listener(|this, open, _, cx| {
+                this.import_menu_open = *open;
+                cx.notify();
+            }))
+            .trigger(
+                Button::new("import-collection")
+                    .ghost()
+                    .xsmall()
+                    .icon(AppIcon::Import)
+                    .text_color(faint(cx))
+                    .tooltip(t(api_collections::Text::ImportCollection, cx)),
+            )
+            .w(px(220.))
+            .child(
+                v_flex()
+                    .gap_0p5()
+                    .p_1()
+                    .child(source(
+                        "import-files",
+                        AppIcon::Import,
+                        api_collections::Text::ImportFiles,
+                        false,
+                        cx,
+                    ))
+                    .child(source(
+                        "import-folder",
+                        AppIcon::Folder,
+                        api_collections::Text::ImportFolder,
+                        true,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .w_full()
+                            .px_2()
+                            .pt_1()
+                            .text_xs()
+                            .text_color(faint(cx))
+                            .child(t(api_collections::Text::ImportFormats, cx)),
+                    ),
             )
     }
 

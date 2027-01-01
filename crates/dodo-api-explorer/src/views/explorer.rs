@@ -20,14 +20,14 @@ use gpui_kit::{
     div, px,
 };
 
-use crate::i18n::{Language, LanguageExt, Str, api_collections, api_explorer, api_variables, t};
+use crate::i18n::{Language, LanguageExt, Str, api_explorer, api_variables, t};
 use crate::models::collection::{CollectionTree, NodeId};
 use crate::models::exchange::format_duration;
 use crate::models::script::{SkipReason, VariableWrite, is_runnable};
 use crate::models::script_consent::{ConsentDecision, ConsentKey, ConsentLedger};
 use crate::models::snapshot::RequestSnapshot;
 use crate::paths::data_dir;
-use crate::services::collection_import::parse_import;
+use crate::services::collection_import::import_paths;
 use crate::services::collection_store::{CollectionStore, DiskCollectionStore};
 use crate::services::consent_store::{ConsentStore, DiskConsentStore};
 use crate::services::environment_import::parse_environment_import;
@@ -107,6 +107,8 @@ pub struct ApiExplorer {
     pub(super) rename_target: Option<NodeId>,
     /// Which node's action menu is open, if any.
     pub(super) node_menu_open: Option<NodeId>,
+    /// Whether the import button's menu is open.
+    pub(super) import_menu_open: bool,
     /// The language the widget-held strings were built for; see
     /// [`Self::sync_language`].
     language: Language,
@@ -157,6 +159,7 @@ impl ApiExplorer {
             rename_input,
             rename_target: None,
             node_menu_open: None,
+            import_menu_open: false,
             language: Language::current(cx),
             focus_handle: cx.focus_handle(),
         }
@@ -750,47 +753,42 @@ impl ApiExplorer {
         cx.notify();
     }
 
-    /// Imports a collection file the user picks (dodo's own or a Postman v2
-    /// collection) and merges it into the tree.
-    pub(super) fn import_collections(&mut self, cx: &mut Context<Self>) {
+    /// Imports what the user picks — files, or with `folder` every collection
+    /// inside a folder — and merges it into the tree.
+    ///
+    /// The two are separate pickers because only macOS has one that offers
+    /// both. Reading and parsing happen off the UI thread: a folder may hold
+    /// any number of files.
+    pub(super) fn import_collections(&mut self, folder: bool, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
+            files: !folder,
+            directories: folder,
+            multiple: true,
             prompt: None,
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = receiver.await else {
                 return;
             };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let read = cx
+            let imported = cx
                 .background_executor()
-                .spawn(async move { std::fs::read(&path).map_err(|err| err.to_string()) })
+                .spawn(async move { import_paths(&paths) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                match read {
-                    Ok(bytes) => match parse_import(&bytes) {
-                        Ok(imported) => {
-                            this.collections.tree_mut().import(imported.roots);
-                            this.collections.set_error(None);
-                            this.persist_collections(cx);
-                            // A Postman collection's own `variable` array comes
-                            // with it: without them every `{{baseUrl}}` in the
-                            // requests just imported would fail to resolve.
-                            if !imported.variables.is_empty() {
-                                this.environments
-                                    .import_collection_variables(imported.variables);
-                                this.persist_environments(cx);
-                            }
+                match imported {
+                    Ok(report) => {
+                        this.collections.set_notices(report.notices());
+                        let imported = report.import;
+                        this.collections.tree_mut().import(imported.roots);
+                        this.persist_collections(cx);
+                        if !imported.variables.is_empty() || !imported.environments.is_empty() {
+                            this.environments
+                                .import_collection_variables(imported.variables);
+                            this.environments.import(imported.environments);
+                            this.persist_environments(cx);
                         }
-                        Err(error) => this.collections.set_error(Some(error.message())),
-                    },
-                    Err(detail) => this.collections.set_error(Some(
-                        api_collections::Text::CollectionImportError(detail).into(),
-                    )),
+                    }
+                    Err(error) => this.collections.set_error(Some(error.message())),
                 }
                 cx.notify();
             });

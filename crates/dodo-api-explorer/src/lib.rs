@@ -74,7 +74,7 @@
 //! stay `pub`, because `settings.rs` and `quick_nav` read across the seam into
 //! both — the rule is what the binary names, not a uniform sweep.
 //!
-//! **50 of the 77 files here name no UI framework**, and that is a contract
+//! **56 of the 84 files here name no UI framework**, and that is a contract
 //! rather than an accident: the send pipeline's ordering, the QuickJS sandbox,
 //! the consent gate, the curl parser and every code generator are tested with
 //! no `App` and no frame.

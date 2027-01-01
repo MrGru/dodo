@@ -16,7 +16,7 @@ No browser tabs. No Electron.
 
 ### API Explorer
 
-Build, send, and inspect HTTP requests with collections, environments, authentication, scripts, and multiple response views.
+Build, send, and inspect HTTP requests with collections, environments, authentication, scripts, and multiple response views. Import files or a whole folder from Postman, Apidog, OpenAPI / Swagger, Insomnia, and Bruno.
 
 ![API Explorer](docs/screenshots/api-explorer.png)
 

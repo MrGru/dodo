@@ -46,7 +46,7 @@ knowing before touching it that no single file makes obvious:
   not just the script's. `eval` confers no capability the script lacks; what it costs is
   legibility, and any future static API scan has to say so.
 - **A script's provenance is a property of the request, not of the text.**
-  `RequestSnapshot::script_origin` is set to `Imported` by `services/collection_import.rs` and
+  `RequestSnapshot::script_origin` is set to `Imported` by `services/collection_import/` and
   never changed by editing, so an imported script cannot be laundered past the consent gate.
   Editing changes the *content hash*, which re-arms the gate — the two halves of a
   `models/script_consent.rs::ConsentKey`. **One key covers both hooks** (they are hashed together):
